@@ -18,8 +18,8 @@ public class DownloaderAPI {
     private static final File downloadsDir = new File("downloads");
 
     // Глобальні шляхи до yt-dlp та ffmpeg (можна змінювати через environment variables)
-    public static final String YT_DLP_PATH = System.getenv().getOrDefault("YT_DLP_PATH", "./bin/yt-dlp");
-    public static final String FFMPEG_PATH = System.getenv().getOrDefault("FFMPEG_PATH", "./bin/ffmpeg");
+    public static final String YT_DLP_PATH = "bin/yt-dlp";
+    public static final String FFMPEG_PATH = "bin/ffmpeg";
 
     static {
         if (!downloadsDir.exists()) downloadsDir.mkdirs();
