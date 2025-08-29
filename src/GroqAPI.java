@@ -17,13 +17,30 @@ public class GroqAPI {
     private static final String API_KEY = "YOUR_GROQ_API_KEY";
     private static final String ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
 
-    public static String askGroq(String userMessage) {
+    /**
+     * @param userMessage текст користувача
+     * @param lang        "en", "uk" або "ru"
+     */
+    public static String askGroq(String userMessage, String lang) {
         try {
             JsonObject requestBody = new JsonObject();
-            requestBody.addProperty("model", "openai/gpt-oss-20b"); // безкоштовна модель Groq
+            requestBody.addProperty("model", "openai/gpt-oss-20b");
+
+            // Локалізоване системне повідомлення для AI
+            String systemPrompt;
+            switch (lang) {
+                case "uk":
+                    systemPrompt = "Ви корисний асистент, відповідайте українською мовою.";
+                    break;
+                case "ru":
+                    systemPrompt = "Вы полезный ассистент, отвечайте на русском языке.";
+                    break;
+                default:
+                    systemPrompt = "You are a helpful assistant. Answer in English.";
+            }
 
             requestBody.add("messages", gson.toJsonTree(List.of(
-                    Map.of("role", "system", "content", "You are a helpful assistant."),
+                    Map.of("role", "system", "content", systemPrompt),
                     Map.of("role", "user", "content", userMessage)
             )));
 
