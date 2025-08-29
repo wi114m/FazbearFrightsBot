@@ -1,5 +1,3 @@
-import org.jsoup.Jsoup;
-import org.jsoup.nodes.Document;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.TelegramBotsApi;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
@@ -15,8 +13,9 @@ import org.telegram.telegrambots.meta.api.objects.commands.BotCommand;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.updatesreceivers.DefaultBotSession;
 
-import java.io.*;
-import java.net.URL;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -57,7 +56,7 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
     private void initMessages() {
         // English
         Map<String, String> en = new HashMap<>();
-        en.put("start", "*🎉 Welcome to MediaDownloader Bot!* 🎵\n\n" +
+        en.put("start", "*🎉 Welcome to Fazbear Frights Bot!* 🎵\n\n" +
                 "• Send a TikTok link and I will download it without a watermark!\n" +
                 "• Write the name of the song or artist and I’ll find it on YouTube and send it to you!\n" +
                 "• Type /chat to start the chat with GPT , or /chat to end the chat!\n\n" +
@@ -79,7 +78,7 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
 
         // Ukrainian
         Map<String, String> uk = new HashMap<>();
-        uk.put("start", "*🎉 Ласкаво просимо в MediaDownloader Bot!* 🎵\n\n" +
+        uk.put("start", "*🎉 Ласкаво просимо в Fazbear Frights Bot!* 🎵\n\n" +
                 "• Надішліть посилання TikTok, і я завантажу його без водяного знаку!\n" +
                 "• Напишіть назву пісні або виконавця, і я знайду її на YouTube та надішлю!\n" +
                 "• Введіть /chat, щоб почати чат з GPT, або /chat для завершення!\n\n" +
@@ -101,7 +100,7 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
 
         // Russian
         Map<String, String> ru = new HashMap<>();
-        ru.put("start", "*🎉 Добро пожаловать в MediaDownloader Bot!* 🎵\n\n" +
+        ru.put("start", "*🎉 Добро пожаловать в Fazbear Frights Bot!* 🎵\n\n" +
                 "• Отправьте ссылку TikTok, и я загружу её без водяного знака!\n" +
                 "• Напишите название песни или исполнителя, и я найду её на YouTube и пришлю вам!\n" +
                 "• Введите /chat, чтобы начать чат с GPT, или /chat для завершения!\n\n" +
@@ -138,7 +137,7 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
     }
 
     @Override
-    public String getBotUsername() { return "MediaDownloader3310Bot"; }
+    public String getBotUsername() { return "FazbearFrightsBot"; }
 
     @Override
     public String getBotToken() { return "YOUR_BOT_TOKEN"; }
