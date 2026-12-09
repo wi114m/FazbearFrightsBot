@@ -42,6 +42,8 @@ public final class Config {
     public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "gen.py");
     public static final String REALESRGAN_PATH = get("REALESRGAN_PATH", "");
     public static final String DOWNLOADS_DIR = get("DOWNLOADS_DIR", "downloads");
+    /** SQLite file: users, download history, Telegram file_id cache. */
+    public static final String DB_PATH = get("DB_PATH", "data/bot.db");
     /** Leftover files in DOWNLOADS_DIR older than this are removed by the hourly sweeper. */
     public static final long DOWNLOADS_MAX_AGE_HOURS = number("DOWNLOADS_MAX_AGE_HOURS", 6);
     // --- Heavy-task queue (yt-dlp, ffmpeg, rembg, Stable Diffusion) ---

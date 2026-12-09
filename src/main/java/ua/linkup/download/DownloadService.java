@@ -12,6 +12,8 @@ import ua.linkup.core.Messages;
 import ua.linkup.core.Tasks;
 import ua.linkup.core.Telegram;
 import ua.linkup.security.InputValidator;
+import ua.linkup.storage.DownloadDao;
+import ua.linkup.storage.FileCacheDao;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -29,21 +31,25 @@ public class DownloadService {
 
     private final Telegram tg;
     private final File downloadsDir;
+    private final DownloadDao history;
+    private final FileCacheDao fileCache;
 
-    public DownloadService(Telegram tg, File downloadsDir) {
+    public DownloadService(Telegram tg, File downloadsDir, DownloadDao history, FileCacheDao fileCache) {
         this.tg = tg;
         this.downloadsDir = downloadsDir;
+        this.history = history;
+        this.fileCache = fileCache;
     }
 
     /** Downloads a link with the given provider. Blocking: call from a background task. */
-    public void downloadLink(DownloadProvider provider, long chatId, String url, String lang) {
+    public void downloadLink(DownloadProvider provider, long userId, long chatId, String url, String lang) {
         try {
             String safeUrl = InputValidator.validateUrl(url);
             if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
             File outputFile = new File(downloadsDir, "download_" + UUID.randomUUID() + "." + provider.extension());
             // stderr у той самий потік: інакше помилки yt-dlp не видно, а повний буфер може підвісити процес
             Process process = Tasks.start(new ProcessBuilder(provider.command(safeUrl, outputFile)).redirectErrorStream(true));
-            runWithProgress(chatId, process, lang, outputFile);
+            runWithProgress(new Job(userId, chatId, provider.name(), safeUrl, safeUrl), process, lang, outputFile);
         } catch (Exception e) {
             log.error("Unexpected error", e);
             tg.send(chatId, Messages.get(lang, "tiktok_error"));
@@ -51,7 +57,7 @@ public class DownloadService {
     }
 
     /** Downloads a YouTube track as mp3 with cover and tags. Blocking. */
-    public void downloadSong(YouTubeSong song, long chatId, String lang) {
+    public void downloadSong(YouTubeSong song, long userId, long chatId, String lang) {
         try {
             // '%' would be read by yt-dlp as an output-template field, so drop it too
             String safeTitle = MusicHandler.cleanTitle(song.title).replaceAll("[\\\\/:*?\"<>|%\\p{Cntrl}]", "");
@@ -70,14 +76,20 @@ public class DownloadService {
                     "https://www.youtube.com/watch?v=" + song.videoId
             );
             pb.redirectErrorStream(true);
-            runWithProgress(chatId, Tasks.start(pb), lang, outputFile);
+            String songUrl = "https://www.youtube.com/watch?v=" + song.videoId;
+            runWithProgress(new Job(userId, chatId, "youtube-music", songUrl, "yt-mp3:" + song.videoId), Tasks.start(pb), lang, outputFile);
         } catch (Exception e) {
             log.error("Unexpected error", e);
             tg.send(chatId, Messages.get(lang, "youtube_download_error"));
         }
     }
 
-    private void runWithProgress(long chatId, Process process, String lang, File outputFile) {
+    /** Who asked for a download and how to record it; cacheKey identifies the result for file_cache. */
+    private record Job(long userId, long chatId, String source, String url, String cacheKey) {}
+
+    private void runWithProgress(Job job, Process process, String lang, File outputFile) {
+        long chatId = job.chatId();
+        long startedAt = System.currentTimeMillis();
         try {
             Message sentMsg = tg.bot().execute(SendMessage.builder()
                     .chatId(String.valueOf(chatId))
@@ -116,9 +128,14 @@ public class DownloadService {
             log.info("yt-dlp finished with exit code {}", exitCode);
 
             File result = exitCode == 0 ? findDownloadedFile(outputFile) : null;
-            if (result != null) {
-                tg.sendFile(chatId, result, lang);
-            } else {
+            Long bytes = result != null ? result.length() : null;
+            Telegram.SentFile sent = result != null ? tg.sendFile(chatId, result, lang) : null;
+            if (history != null) {
+                history.record(job.userId(), chatId, job.source(), job.url(), sent != null, bytes,
+                        System.currentTimeMillis() - startedAt);
+            }
+            if (sent != null && fileCache != null) fileCache.put(job.cacheKey(), sent.fileId(), sent.kind());
+            if (result == null) {
                 tg.send(chatId, Messages.get(lang, "youtube_download_error"));
             }
             // Файл уже в Telegram (або завантаження не вдалось): прибираємо його і проміжні файли

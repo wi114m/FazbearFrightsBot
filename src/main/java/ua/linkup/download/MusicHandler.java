@@ -45,13 +45,13 @@ public class MusicHandler {
         return text.replaceAll("[\"“”]", "").replaceAll("\\s+", " ").trim();
     }
 
-    public void search(String query, long chatId, Integer threadId, String lang) {
+    public void search(String query, long userId, long chatId, Integer threadId, String lang) {
         List<YouTubeSong> found = YouTubeSearch.search(query);
         if (found.isEmpty()) {
             tg.send(chatId, Messages.get(lang, "youtube_not_found"));
         } else if (found.size() <= 2) {
             results.put(chatId, found);
-            tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(found.get(0), chatId, lang));
+            tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(found.get(0), userId, chatId, lang));
         } else {
             results.put(chatId, found);
             sendMenu(chatId, threadId, found, lang);
@@ -110,7 +110,7 @@ public class MusicHandler {
         if (selected == null) { tg.send(chatId, Messages.get(lang, "youtube_choice_error")); return; }
 
         tg.answerCallback(callback.getId(), Messages.get(lang, "callback_downloading"));
-        tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(selected, chatId, lang));
+        tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(selected, callback.getFrom().getId(), chatId, lang));
     }
 
     private static String pageTitle(List<YouTubeSong> found, int page, String lang) {

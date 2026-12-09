@@ -22,6 +22,10 @@ import ua.linkup.games.mafia.MafiaGame;
 import ua.linkup.media.ImageGenerator;
 import ua.linkup.media.PhotoTools;
 import ua.linkup.security.InputValidator;
+import ua.linkup.storage.Database;
+import ua.linkup.storage.DownloadDao;
+import ua.linkup.storage.FileCacheDao;
+import ua.linkup.storage.UserDao;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -44,16 +48,23 @@ public class LinkUpBot extends TelegramLongPollingBot {
     private final DownloadsCleaner cleaner = new DownloadsCleaner(new File(Config.DOWNLOADS_DIR));
     private final SubscriptionService subscription = new SubscriptionService(tg);
 
+    private final Database db;
+    private final UserDao users;
+
     private final List<DownloadProvider> providers = YtDlpVideoProvider.defaults();
-    private final DownloadService downloads = new DownloadService(tg, cleaner.dir());
-    private final MusicHandler music = new MusicHandler(tg, downloads, tasks);
+    private final DownloadService downloads;
+    private final MusicHandler music;
     private final PhotoTools photos = new PhotoTools(tg, tasks, cleaner.dir());
     private final ImageGenerator imageGenerator = new ImageGenerator(tg, tasks, cleaner.dir());
     private final MafiaGame mafia = new MafiaGame(tg, subscription, scheduler);
     private final AdminCommands admin = new AdminCommands(tg, mafia);
 
-    public LinkUpBot() {
+    public LinkUpBot(Database db) {
         super();
+        this.db = db;
+        this.users = new UserDao(db);
+        this.downloads = new DownloadService(tg, cleaner.dir(), new DownloadDao(db), new FileCacheDao(db));
+        this.music = new MusicHandler(tg, downloads, tasks);
         // Прибиральник: перший прохід через хвилину після старту, далі щогодини
         scheduler.scheduleAtFixedRate(() -> {
             cleaner.sweep();
@@ -78,6 +89,10 @@ public class LinkUpBot extends TelegramLongPollingBot {
             user = update.getCallbackQuery().getFrom();
             chatId = update.getCallbackQuery().getMessage().getChatId();
             threadId = update.getCallbackQuery().getMessage().getMessageThreadId();
+        }
+
+        if (user != null && !Boolean.TRUE.equals(user.getIsBot())) {
+            users.touch(user.getId(), user.getUserName(), user.getFirstName(), Messages.langOf(user));
         }
 
         boolean isCheckButton = update.hasCallbackQuery()
@@ -133,11 +148,11 @@ public class LinkUpBot extends TelegramLongPollingBot {
                     : providers.stream().filter(p -> p.supports(url)).findFirst().orElse(null);
             if (provider == null) {
                 // Пошук триває ~2-3 с: не блокуємо потік, що приймає оновлення для всіх
-                tasks.light(() -> music.search(text, chatId, threadId, lang));
+                tasks.light(() -> music.search(text, userId, chatId, threadId, lang));
             } else if (provider.name().equals("twitter") && url.matches(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$")) {
                 tg.send(chatId, Messages.get(lang, "twitter_image"));
             } else {
-                tasks.heavy(provider.name(), chatId, lang, () -> downloads.downloadLink(provider, chatId, url, lang));
+                tasks.heavy(provider.name(), chatId, lang, () -> downloads.downloadLink(provider, userId, chatId, url, lang));
             }
         } catch (Exception e) {
             log.error("Unexpected error", e);

@@ -115,36 +115,47 @@ public class Telegram {
      * mp3/m4a as audio (title and artist from ID3 tags), anything else as a document.
      * If Telegram rejects the media upload, retries as a document.
      */
-    public void sendFile(long chatId, File file, String lang) {
+    /** What Telegram stored for a sent file: reuse fileId to send it again without uploading. */
+    public record SentFile(String fileId, String kind) {}
+
+    /**
+     * Sends a file with a Telegram player: mp4 as video (preview, streaming),
+     * mp3/m4a as audio (title and artist from ID3 tags), anything else as a document.
+     * If Telegram rejects the media upload, retries as a document.
+     * Returns the stored file, or null if nothing was sent.
+     */
+    public SentFile sendFile(long chatId, File file, String lang) {
         if (file.length() > UPLOAD_LIMIT) {
             send(chatId, String.format("⚠️ Файл завеликий для Telegram: %.1f МБ (ліміт 50 МБ).", file.length() / 1048576.0));
-            return;
+            return null;
         }
         String name = file.getName().toLowerCase(Locale.ROOT);
         try {
             if (name.endsWith(".mp4")) {
-                bot.execute(SendVideo.builder().chatId(String.valueOf(chatId)).video(new InputFile(file))
+                Message m = bot.execute(SendVideo.builder().chatId(String.valueOf(chatId)).video(new InputFile(file))
                         .supportsStreaming(true).build());
-                return;
+                return m != null && m.hasVideo() ? new SentFile(m.getVideo().getFileId(), "video") : null;
             }
             if (name.endsWith(".mp3") || name.endsWith(".m4a")) {
-                bot.execute(SendAudio.builder().chatId(String.valueOf(chatId)).audio(new InputFile(file)).build());
-                return;
+                Message m = bot.execute(SendAudio.builder().chatId(String.valueOf(chatId)).audio(new InputFile(file)).build());
+                return m != null && m.hasAudio() ? new SentFile(m.getAudio().getFileId(), "audio") : null;
             }
         } catch (TelegramApiException e) {
-            log.warn("Sending as media failed, retrying as document: " + e.getMessage());
+            log.warn("Sending as media failed, retrying as document: {}", e.getMessage());
         }
-        sendDocument(chatId, file, null, lang);
+        return sendDocument(chatId, file, null, lang);
     }
 
-    public void sendDocument(long chatId, File file, String caption, String lang) {
+    public SentFile sendDocument(long chatId, File file, String caption, String lang) {
         try {
             SendDocument.SendDocumentBuilder b = SendDocument.builder().chatId(String.valueOf(chatId)).document(new InputFile(file));
             if (caption != null) b.caption(caption);
-            bot.execute(b.build());
+            Message m = bot.execute(b.build());
+            return m != null && m.hasDocument() ? new SentFile(m.getDocument().getFileId(), "document") : null;
         } catch (TelegramApiException e) {
-            log.error("Unexpected error", e);
+            log.error("Sending document failed", e);
             send(chatId, Messages.get(lang, "file_error"));
+            return null;
         }
     }
 
