@@ -39,6 +39,48 @@ public class DownloadDao {
         }
     }
 
+    /** Totals since the given time. */
+    public record Summary(int ok, int failed, int fromCache, long bytes) {}
+
+    public Summary summary(long sinceMillis) {
+        synchronized (db.lock()) {
+            try (PreparedStatement ps = db.connection().prepareStatement("""
+                    SELECT COALESCE(SUM(ok), 0), COALESCE(SUM(1 - ok), 0),
+                           COALESCE(SUM(CASE WHEN source LIKE '%:cache' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN ok = 1 THEN bytes ELSE 0 END), 0)
+                    FROM downloads WHERE created_at >= ?""")) {
+                ps.setLong(1, sinceMillis);
+                try (var rs = ps.executeQuery()) {
+                    rs.next();
+                    return new Summary(rs.getInt(1), rs.getInt(2), rs.getInt(3), rs.getLong(4));
+                }
+            } catch (SQLException e) {
+                log.warn("Reading download summary failed: {}", e.getMessage());
+                return new Summary(0, 0, 0, 0);
+            }
+        }
+    }
+
+    /** Top sources by successful downloads since the given time; cache hits count for their source. */
+    public Map<String, Integer> topSources(long sinceMillis, int limit) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        synchronized (db.lock()) {
+            try (PreparedStatement ps = db.connection().prepareStatement("""
+                    SELECT REPLACE(source, ':cache', '') AS src, COUNT(*) FROM downloads
+                    WHERE ok = 1 AND created_at >= ?
+                    GROUP BY src ORDER BY COUNT(*) DESC LIMIT ?""")) {
+                ps.setLong(1, sinceMillis);
+                ps.setInt(2, limit);
+                try (var rs = ps.executeQuery()) {
+                    while (rs.next()) result.put(rs.getString(1), rs.getInt(2));
+                }
+            } catch (SQLException e) {
+                log.warn("Reading top sources failed: {}", e.getMessage());
+            }
+        }
+        return result;
+    }
+
     /** Successful downloads per source since the given time, most used first. */
     public Map<String, Integer> countBySource(long sinceMillis) {
         Map<String, Integer> result = new LinkedHashMap<>();

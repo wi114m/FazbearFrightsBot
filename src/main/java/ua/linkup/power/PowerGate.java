@@ -63,7 +63,9 @@ public class PowerGate {
                 && now - message.getDate() * 1000L > Config.STALE_MESSAGE_SECONDS * 1000;
 
         String notice;
-        if (monitor.onBattery()) {
+        boolean adminCommand = message.getFrom() != null && Config.isAdmin(message.getFrom().getId())
+                && message.hasText() && message.getText().startsWith("/");
+        if (monitor.onBattery() && !adminCommand) {
             Long since = monitor.outageStart();
             notice = Messages.format(lang, "power_off_now", PowerTexts.time(since != null ? since : now, now),
                     PowerTexts.battery(lang, monitor.batteryPercent()));

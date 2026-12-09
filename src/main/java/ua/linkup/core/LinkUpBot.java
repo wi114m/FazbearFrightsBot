@@ -15,6 +15,10 @@ import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScope
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeDefault;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import ua.linkup.admin.AdminCommands;
+import ua.linkup.admin.Broadcast;
+import ua.linkup.admin.ServerStatus;
+import ua.linkup.admin.StatsReport;
+import ua.linkup.admin.YtDlpUpdater;
 import ua.linkup.download.DownloadProvider;
 import ua.linkup.download.DownloadService;
 import ua.linkup.download.LinkHandler;
@@ -70,7 +74,8 @@ public class LinkUpBot extends TelegramLongPollingBot {
     private final PhotoTools photos = new PhotoTools(tg, tasks, cleaner.dir());
     private final ImageGenerator imageGenerator = new ImageGenerator(tg, tasks, cleaner.dir());
     private final MafiaGame mafia = new MafiaGame(tg, subscription, scheduler);
-    private final AdminCommands admin = new AdminCommands(tg, mafia);
+    private final AdminCommands admin;
+    private final YtDlpUpdater ytDlp = new YtDlpUpdater(tasks);
 
     public LinkUpBot(Database db) {
         super(botOptions(), Config.BOT_TOKEN);
@@ -88,6 +93,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
         this.powerStats = new PowerStats(power, powerDao);
         power.onPowerLost(() -> tasks.cancelQueued("power_cancelled"));
         power.start(scheduler);
+
+        // Адмінка і щоденне оновлення yt-dlp
+        DownloadDao downloadDao = new DownloadDao(db);
+        this.admin = new AdminCommands(tg, mafia, users, new StatsReport(users, downloadDao),
+                new ServerStatus(tasks, power, ytDlp), new Broadcast(tg, users, tasks::light), ytDlp, tasks);
+        ytDlp.start(scheduler);
 
         // Прибиральник: перший прохід через хвилину після старту, далі щогодини
         scheduler.scheduleAtFixedRate(() -> {
@@ -126,6 +137,9 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (user != null && !Boolean.TRUE.equals(user.getIsBot())) {
             users.touch(user.getId(), user.getUserName(), user.getFirstName(), Messages.langOf(user));
         }
+
+        // Забанені: мовчки ігноруємо
+        if (user != null && !Config.isAdmin(user.getId()) && users.isBanned(user.getId())) return;
 
         // Немає світла або повідомлення застаріло (бот був недоступний): пояснюємо і не обробляємо
         if (powerGate.intercept(update)) return;
@@ -173,7 +187,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
             tg.send(chatId, powerStats.report(lang));
             return;
         }
-        if (admin.handle(text, chatId, threadId, isTopicMessage, userId)) return;
+        if (admin.handle(message, text)) return;
         if (text.startsWith("/imagine")) {
             imageGenerator.handleCommand(chatId, text, lang);
             return;
@@ -235,6 +249,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (music.handleCallback(callback, lang)) return;
         if (links.handleCallback(callback, lang)) return;
         if (converter.handleCallback(callback, lang)) return;
+        if (admin.handleCallback(callback)) return;
         mafia.handleCallback(callback);
     }
 
@@ -282,6 +297,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
         }
 
         List<BotCommand> adminCommands = new ArrayList<>(defaultCommands);
+        adminCommands.add(new BotCommand("/stats", "Статистика: користувачі, завантаження"));
+        adminCommands.add(new BotCommand("/status", "Стан сервера: CPU, RAM, диск, черга"));
+        adminCommands.add(new BotCommand("/broadcast", "Розсилка всім (з підтвердженням)"));
+        adminCommands.add(new BotCommand("/ban", "Заблокувати: id, @username або відповіддю"));
+        adminCommands.add(new BotCommand("/unban", "Розблокувати користувача"));
+        adminCommands.add(new BotCommand("/update_ytdlp", "Оновити yt-dlp зараз"));
         adminCommands.add(new BotCommand("/join_thread", "Приєднати бота до вітки"));
         for (Long adminId : Config.ADMIN_IDS) {
             try {

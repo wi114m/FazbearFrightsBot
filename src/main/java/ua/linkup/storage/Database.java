@@ -19,7 +19,7 @@ public class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Bump and add a step in {@link #migrate()} when the schema changes. */
-    private static final int SCHEMA_VERSION = 2;
+    private static final int SCHEMA_VERSION = 3;
 
     private final Connection connection;
 
@@ -98,6 +98,10 @@ public class Database implements AutoCloseable {
                                 key         TEXT PRIMARY KEY,
                                 value       TEXT NOT NULL
                             )""");
+                }
+                if (version < 3) {
+                    // 1 = the user blocked the bot (403 on a broadcast); cleared when they write again
+                    st.execute("ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0");
                 }
                 if (version < SCHEMA_VERSION) {
                     st.execute("PRAGMA user_version = " + SCHEMA_VERSION);

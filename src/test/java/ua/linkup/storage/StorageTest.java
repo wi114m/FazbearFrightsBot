@@ -44,4 +44,26 @@ class StorageTest {
             assertEquals(2, new UserDao(db).count());
         }
     }
+
+    @Test
+    void upgradesADatabaseFromAnOlderVersion(@TempDir File dir) throws Exception {
+        String path = new File(dir, "old.db").getPath();
+        // a version-1 database as the bot created it before
+        try (var c = java.sql.DriverManager.getConnection("jdbc:sqlite:" + path); var st = c.createStatement()) {
+            st.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, first_name TEXT, lang TEXT, "
+                    + "first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, banned INTEGER NOT NULL DEFAULT 0)");
+            st.execute("CREATE TABLE downloads (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, chat_id INTEGER NOT NULL, "
+                    + "source TEXT NOT NULL, url TEXT, ok INTEGER NOT NULL, bytes INTEGER, duration_ms INTEGER, created_at INTEGER NOT NULL)");
+            st.execute("CREATE TABLE file_cache (cache_key TEXT PRIMARY KEY, file_id TEXT NOT NULL, kind TEXT NOT NULL, "
+                    + "created_at INTEGER NOT NULL, hits INTEGER NOT NULL DEFAULT 0)");
+            st.execute("INSERT INTO users VALUES (5, 'old', 'Old', 'uk', 1, 1, 0)");
+            st.execute("PRAGMA user_version = 1");
+        }
+        try (Database db = new Database(path)) {
+            UserDao users = new UserDao(db);
+            users.markBlocked(5);
+            assertEquals(1, users.countBlocked());
+            assertNull(new PowerDao(db).findOpen(), "power tables exist");
+        }
+    }
 }

@@ -57,6 +57,12 @@ public final class Config {
     /** Heavy tasks one chat may have running or queued at once, so one person cannot fill the queue. */
     public static final long MAX_TASKS_PER_CHAT = number("MAX_TASKS_PER_CHAT", 3);
 
+    // --- yt-dlp updates ---
+    /** Update yt-dlp once a day (sites break its extractors often). */
+    public static final boolean YTDLP_AUTO_UPDATE = flag("YTDLP_AUTO_UPDATE", true);
+    /** Update command for a pip install, e.g. "/opt/linkup/venv/bin/pip install -U yt-dlp"; empty = "yt-dlp -U". */
+    public static final String YTDLP_UPDATE_COMMAND = get("YTDLP_UPDATE_COMMAND", "");
+
     // --- Power outages ---
     /** auto = detect (Linux sysfs / Windows); mains or battery = pretend, for tests. */
     public static final String POWER_OVERRIDE = get("POWER_OVERRIDE", "auto");
