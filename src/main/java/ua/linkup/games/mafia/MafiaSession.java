@@ -1,3 +1,5 @@
+package ua.linkup.games.mafia;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ScheduledFuture;

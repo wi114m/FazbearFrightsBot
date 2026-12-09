@@ -1,3 +1,5 @@
+package ua.linkup.games.mafia;
+
 public class MafiaPlayer {
     private long userId;
     private String name;

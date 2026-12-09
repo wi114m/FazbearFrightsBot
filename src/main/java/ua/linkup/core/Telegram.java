@@ -1,0 +1,159 @@
+package ua.linkup.core;
+
+import org.telegram.telegrambots.bots.DefaultAbsSender;
+import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
+import org.telegram.telegrambots.meta.api.methods.GetFile;
+import org.telegram.telegrambots.meta.api.methods.send.SendAudio;
+import org.telegram.telegrambots.meta.api.methods.send.SendDocument;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.objects.InputFile;
+import org.telegram.telegrambots.meta.api.objects.Message;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+
+import java.io.File;
+import java.util.Locale;
+import java.util.UUID;
+
+/**
+ * Thin wrapper over the bot's Telegram client with the send/edit/delete helpers
+ * every module uses. Methods named *Quietly swallow API errors on purpose
+ * (message already deleted, text unchanged, ...).
+ */
+public class Telegram {
+
+    /** Bot API upload limit for bots (without a Local Bot API Server). */
+    public static final long UPLOAD_LIMIT = 50L * 1024 * 1024;
+    private static final int MAX_TEXT = 4096;
+
+    private final DefaultAbsSender bot;
+
+    public Telegram(DefaultAbsSender bot) {
+        this.bot = bot;
+    }
+
+    /** The underlying client, for calls this class has no helper for. */
+    public DefaultAbsSender bot() {
+        return bot;
+    }
+
+    public void send(long chatId, String text) {
+        send(chatId, text, null);
+    }
+
+    /** Sends text, split into 4096-character parts. */
+    public void send(long chatId, String text, String parseMode) {
+        for (int i = 0; i < text.length(); i += MAX_TEXT) {
+            String part = text.substring(i, Math.min(text.length(), i + MAX_TEXT));
+            SendMessage.SendMessageBuilder builder = SendMessage.builder().chatId(String.valueOf(chatId)).text(part);
+            if (parseMode != null) builder.parseMode(parseMode);
+            try { bot.execute(builder.build()); } catch (TelegramApiException e) { e.printStackTrace(); }
+        }
+    }
+
+    /** Sends text with buttons; returns the sent message or null on failure. */
+    public Message sendWithMarkup(long chatId, String text, InlineKeyboardMarkup markup) {
+        try {
+            return bot.execute(SendMessage.builder().chatId(String.valueOf(chatId)).text(text).replyMarkup(markup).build());
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    /** Sends text and returns its message id (for later edits), or null on failure. */
+    public Integer sendForId(long chatId, String text) {
+        try {
+            return bot.execute(SendMessage.builder().chatId(String.valueOf(chatId)).text(text).build()).getMessageId();
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    public void sendToThread(long chatId, Integer threadId, String text) {
+        try {
+            bot.execute(SendMessage.builder().chatId(String.valueOf(chatId)).messageThreadId(threadId).text(text).build());
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public void editQuietly(long chatId, Integer messageId, String text) {
+        if (messageId == null) return;
+        try {
+            bot.execute(EditMessageText.builder().chatId(String.valueOf(chatId)).messageId(messageId).text(text).build());
+        } catch (Exception ignored) {
+            // unchanged text or message gone
+        }
+    }
+
+    public void deleteQuietly(long chatId, Integer messageId) {
+        if (messageId == null) return;
+        try {
+            bot.execute(new DeleteMessage(String.valueOf(chatId), messageId));
+        } catch (TelegramApiException ignored) {
+            // already deleted
+        }
+    }
+
+    public void answerCallback(String callbackId, String text) {
+        try { bot.execute(AnswerCallbackQuery.builder().callbackQueryId(callbackId).text(text).build()); }
+        catch (TelegramApiException e) { e.printStackTrace(); }
+    }
+
+    /**
+     * Sends a file with a Telegram player: mp4 as video (preview, streaming),
+     * mp3/m4a as audio (title and artist from ID3 tags), anything else as a document.
+     * If Telegram rejects the media upload, retries as a document.
+     */
+    public void sendFile(long chatId, File file, String lang) {
+        if (file.length() > UPLOAD_LIMIT) {
+            send(chatId, String.format("⚠️ Файл завеликий для Telegram: %.1f МБ (ліміт 50 МБ).", file.length() / 1048576.0));
+            return;
+        }
+        String name = file.getName().toLowerCase(Locale.ROOT);
+        try {
+            if (name.endsWith(".mp4")) {
+                bot.execute(SendVideo.builder().chatId(String.valueOf(chatId)).video(new InputFile(file))
+                        .supportsStreaming(true).build());
+                return;
+            }
+            if (name.endsWith(".mp3") || name.endsWith(".m4a")) {
+                bot.execute(SendAudio.builder().chatId(String.valueOf(chatId)).audio(new InputFile(file)).build());
+                return;
+            }
+        } catch (TelegramApiException e) {
+            System.err.println("Sending as media failed, retrying as document: " + e.getMessage());
+        }
+        sendDocument(chatId, file, null, lang);
+    }
+
+    public void sendDocument(long chatId, File file, String caption, String lang) {
+        try {
+            SendDocument.SendDocumentBuilder b = SendDocument.builder().chatId(String.valueOf(chatId)).document(new InputFile(file));
+            if (caption != null) b.caption(caption);
+            bot.execute(b.build());
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+            send(chatId, Messages.get(lang, "file_error"));
+        }
+    }
+
+    /** Downloads a photo sent to the bot into dir; returns the file or null. */
+    public File downloadPhoto(String fileId, File dir) {
+        try {
+            GetFile getFile = new GetFile();
+            getFile.setFileId(fileId);
+            org.telegram.telegrambots.meta.api.objects.File fileObj = bot.execute(getFile);
+            File target = new File(dir, "input_" + UUID.randomUUID() + ".jpg");
+            return bot.downloadFile(fileObj, target);
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+}

@@ -1,0 +1,198 @@
+package ua.linkup.core;
+
+import org.telegram.telegrambots.bots.TelegramLongPollingBot;
+import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
+import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
+import org.telegram.telegrambots.meta.api.objects.Message;
+import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.User;
+import org.telegram.telegrambots.meta.api.objects.commands.BotCommand;
+import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeChat;
+import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeDefault;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import ua.linkup.admin.AdminCommands;
+import ua.linkup.download.DownloadProvider;
+import ua.linkup.download.DownloadService;
+import ua.linkup.download.MusicHandler;
+import ua.linkup.download.YtDlpVideoProvider;
+import ua.linkup.games.mafia.MafiaGame;
+import ua.linkup.media.ImageGenerator;
+import ua.linkup.media.PhotoTools;
+import ua.linkup.security.InputValidator;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The bot: receives updates, applies the subscription gate and routes each update
+ * to the module that owns it. No feature logic lives here.
+ */
+public class LinkUpBot extends TelegramLongPollingBot {
+
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(5);
+    private final Tasks tasks = new Tasks();
+    private final Telegram tg = new Telegram(this);
+    private final DownloadsCleaner cleaner = new DownloadsCleaner(new File(Config.DOWNLOADS_DIR));
+    private final SubscriptionService subscription = new SubscriptionService(tg);
+
+    private final List<DownloadProvider> providers = YtDlpVideoProvider.defaults();
+    private final DownloadService downloads = new DownloadService(tg, cleaner.dir());
+    private final MusicHandler music = new MusicHandler(tg, downloads, tasks);
+    private final PhotoTools photos = new PhotoTools(tg, tasks, cleaner.dir());
+    private final ImageGenerator imageGenerator = new ImageGenerator(tg, tasks, cleaner.dir());
+    private final MafiaGame mafia = new MafiaGame(tg, subscription, scheduler);
+    private final AdminCommands admin = new AdminCommands(tg, mafia);
+
+    public LinkUpBot() {
+        super();
+        // Прибиральник: перший прохід через хвилину після старту, далі щогодини
+        scheduler.scheduleAtFixedRate(() -> {
+            cleaner.sweep();
+            subscription.purgeExpired();
+        }, 1, 60, TimeUnit.MINUTES);
+    }
+
+    @Override public String getBotUsername() { return Config.BOT_USERNAME; }
+
+    @Override public String getBotToken() { return Config.BOT_TOKEN; }
+
+    @Override
+    public void onUpdateReceived(Update update) {
+        User user = null;
+        long chatId = 0;
+        Integer threadId = null;
+        if (update.hasMessage()) {
+            user = update.getMessage().getFrom();
+            chatId = update.getMessage().getChatId();
+            threadId = update.getMessage().getMessageThreadId();
+        } else if (update.hasCallbackQuery()) {
+            user = update.getCallbackQuery().getFrom();
+            chatId = update.getCallbackQuery().getMessage().getChatId();
+            threadId = update.getCallbackQuery().getMessage().getMessageThreadId();
+        }
+
+        boolean isCheckButton = update.hasCallbackQuery()
+                && SubscriptionService.CHECK_CALLBACK.equals(update.getCallbackQuery().getData());
+
+        // Глобальна перевірка підписки (можна вимкнути через REQUIRE_SUBSCRIPTION=false)
+        if (user != null && !isCheckButton && Config.subscriptionCheckEnabled() && !subscription.isSubscribed(user.getId())) {
+            String callbackId = update.hasCallbackQuery() ? update.getCallbackQuery().getId() : null;
+            subscription.sendRequest(user, chatId, threadId, callbackId);
+            return;
+        }
+
+        if (update.hasMessage()) {
+            Message message = update.getMessage();
+            if (message.hasPhoto()) {
+                photos.showMenu(message.getChatId(), message.getPhoto(), Messages.langOf(message.getFrom()));
+            } else if (message.hasText()) {
+                handleText(message);
+            }
+        } else if (update.hasCallbackQuery()) {
+            handleCallback(update.getCallbackQuery());
+        }
+    }
+
+    private void handleText(Message message) {
+        String text = message.getText().trim();
+        long chatId = message.getChatId();
+        long userId = message.getFrom().getId();
+        String lang = Messages.langOf(message.getFrom());
+        Integer threadId = message.getMessageThreadId();
+        Boolean isTopicMessage = message.getIsTopicMessage();
+
+        // 1. Базові команди
+        if (text.startsWith("/start")) {
+            handleStart(text, chatId, lang);
+            return;
+        }
+        if (admin.handle(text, chatId, threadId, isTopicMessage, userId)) return;
+        if (text.startsWith("/imagine")) {
+            imageGenerator.handleCommand(chatId, text, lang);
+            return;
+        }
+
+        // 2. Мафія: /mafia і "щит" ігрової гілки під час гри
+        if (mafia.handleMessage(text, chatId, threadId, isTopicMessage, userId)) return;
+
+        // 3. Посилання та пошук музики (лише якщо це не гра і не команда).
+        // Беремо лише перевірене http(s)-посилання з тексту, а не весь текст:
+        // інакше повідомлення на кшталт "--exec=... tiktok.com" пішло б у yt-dlp як опція.
+        try {
+            String url = InputValidator.extractUrl(text);
+            DownloadProvider provider = url == null ? null
+                    : providers.stream().filter(p -> p.supports(url)).findFirst().orElse(null);
+            if (provider == null) {
+                music.search(text, chatId, threadId, lang);
+            } else if (provider.name().equals("twitter") && url.matches(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$")) {
+                tg.send(chatId, Messages.get(lang, "twitter_image"));
+            } else {
+                tasks.heavy(provider.name(), () -> downloads.downloadLink(provider, chatId, url, lang));
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+            tg.send(chatId, Messages.get(lang, "tiktok_error"));
+        }
+    }
+
+    private void handleStart(String text, long chatId, String lang) {
+        String[] parts = text.split("\\s+");
+        if (parts.length > 1 && parts[1].equals(AdminCommands.ARCHIVE_PAYLOAD)) {
+            File zipFile = new File(cleaner.dir(), "Transator.zip");
+            if (zipFile.exists()) {
+                tg.send(chatId, "🎁 Here is your archive:");
+                tg.sendFile(chatId, zipFile, lang);
+            } else {
+                tg.send(chatId, "❌ Вибачте, архів зараз недоступний (файл не знайдено).");
+            }
+            return;
+        }
+        tg.send(chatId, Messages.get(lang, "start"), "Markdown");
+    }
+
+    private void handleCallback(CallbackQuery callback) {
+        String lang = Messages.langOf(callback.getFrom());
+        long chatId = callback.getMessage().getChatId();
+
+        if (SubscriptionService.CHECK_CALLBACK.equals(callback.getData())) {
+            if (subscription.isSubscribed(callback.getFrom().getId())) {
+                tg.answerCallback(callback.getId(), Messages.get(lang, "sub_thanks"));
+                tg.deleteQuietly(chatId, callback.getMessage().getMessageId());
+                tg.send(chatId, Messages.get(lang, "start"), "Markdown");
+            } else {
+                tg.answerCallback(callback.getId(), Messages.get(lang, "sub_fail"));
+            }
+            return;
+        }
+        if (photos.handleCallback(callback, lang)) return;
+        if (music.handleCallback(callback, lang)) return;
+        mafia.handleCallback(callback);
+    }
+
+    /** Sets the command menu: /start (+/imagine) for everyone, plus admin commands for ADMIN_IDS. */
+    public void registerCommands() {
+        List<BotCommand> defaultCommands = new ArrayList<>();
+        defaultCommands.add(new BotCommand("/start", "Start the bot"));
+        if (Config.FEATURE_IMAGINE) defaultCommands.add(new BotCommand("/imagine", "Start generate img"));
+        try {
+            execute(new SetMyCommands(defaultCommands, new BotCommandScopeDefault(), null));
+        } catch (TelegramApiException e) {
+            e.printStackTrace();
+        }
+
+        List<BotCommand> adminCommands = new ArrayList<>(defaultCommands);
+        adminCommands.add(new BotCommand("/join_thread", "Приєднати бота до вітки"));
+        for (Long adminId : Config.ADMIN_IDS) {
+            try {
+                execute(new SetMyCommands(adminCommands, new BotCommandScopeChat(String.valueOf(adminId)), null));
+            } catch (TelegramApiException e) {
+                e.printStackTrace();
+            }
+        }
+        if (Config.ADMIN_IDS.isEmpty()) System.err.println("ADMIN_IDS is empty: admin commands are disabled");
+    }
+}

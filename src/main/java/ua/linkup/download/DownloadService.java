@@ -1,0 +1,144 @@
+package ua.linkup.download;
+
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.objects.Message;
+import ua.linkup.core.Config;
+import ua.linkup.core.DownloadsCleaner;
+import ua.linkup.core.Messages;
+import ua.linkup.core.Telegram;
+import ua.linkup.security.InputValidator;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Runs yt-dlp downloads with a progress bar, sends the result and cleans up. */
+public class DownloadService {
+
+    private static final Pattern PROGRESS = Pattern.compile("\\[download\\]\\s+([0-9]+\\.?[0-9]*)\\%");
+
+    private final Telegram tg;
+    private final File downloadsDir;
+
+    public DownloadService(Telegram tg, File downloadsDir) {
+        this.tg = tg;
+        this.downloadsDir = downloadsDir;
+    }
+
+    /** Downloads a link with the given provider. Blocking: call from a background task. */
+    public void downloadLink(DownloadProvider provider, long chatId, String url, String lang) {
+        try {
+            String safeUrl = InputValidator.validateUrl(url);
+            if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
+            File outputFile = new File(downloadsDir, "download_" + UUID.randomUUID() + "." + provider.extension());
+            // stderr у той самий потік: інакше помилки yt-dlp не видно, а повний буфер може підвісити процес
+            Process process = new ProcessBuilder(provider.command(safeUrl, outputFile)).redirectErrorStream(true).start();
+            runWithProgress(chatId, process, lang, outputFile);
+        } catch (Exception e) {
+            e.printStackTrace();
+            tg.send(chatId, Messages.get(lang, "tiktok_error"));
+        }
+    }
+
+    /** Downloads a YouTube track as mp3 with cover and tags. Blocking. */
+    public void downloadSong(YouTubeSong song, long chatId, String lang) {
+        try {
+            // '%' would be read by yt-dlp as an output-template field, so drop it too
+            String safeTitle = MusicHandler.cleanTitle(song.title).replaceAll("[\\\\/:*?\"<>|%\\p{Cntrl}]", "");
+            String safeAuthor = MusicHandler.cleanTitle(song.author).replaceAll("[\\\\/:*?\"<>|%\\p{Cntrl}]", "");
+            File outputFile = new File(downloadsDir, safeTitle + " - " + safeAuthor + ".mp3");
+
+            ProcessBuilder pb = new ProcessBuilder(
+                    Config.YT_DLP_PATH,
+                    // Клієнти YouTube обирає сам yt-dlp: ручні player-client/po-token швидко застарівають
+                    "--no-update",
+                    "-x", "--audio-format", "mp3",
+                    "--embed-thumbnail", "--add-metadata",
+                    "--ffmpeg-location", Config.FFMPEG_PATH,
+                    "-o", outputFile.getAbsolutePath(),
+                    "--",
+                    "https://www.youtube.com/watch?v=" + song.videoId
+            );
+            pb.redirectErrorStream(true);
+            runWithProgress(chatId, pb.start(), lang, outputFile);
+        } catch (Exception e) {
+            e.printStackTrace();
+            tg.send(chatId, Messages.get(lang, "youtube_download_error"));
+        }
+    }
+
+    private void runWithProgress(long chatId, Process process, String lang, File outputFile) {
+        try {
+            Message sentMsg = tg.bot().execute(SendMessage.builder()
+                    .chatId(String.valueOf(chatId))
+                    .text(Messages.format(lang, "downloading", "0%"))
+                    .build());
+
+            String lastPercent = "";
+            long lastUpdateTime = 0;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    System.out.println("[YT-DLP LOG] " + line);
+
+                    Matcher m = PROGRESS.matcher(line);
+                    if (m.find()) {
+                        String percent = m.group(1).trim();
+                        int percentage = (int) Math.floor(Double.parseDouble(percent));
+                        if (!percent.equals(lastPercent) && (System.currentTimeMillis() - lastUpdateTime > 1500)) {
+                            lastPercent = percent;
+                            lastUpdateTime = System.currentTimeMillis();
+
+                            int totalBars = 20;
+                            int filledBars = (percentage * totalBars) / 100;
+                            String bar = "█".repeat(filledBars) + "░".repeat(totalBars - filledBars);
+                            tg.bot().execute(EditMessageText.builder()
+                                    .chatId(String.valueOf(chatId))
+                                    .messageId(sentMsg.getMessageId())
+                                    .text(Messages.format(lang, "downloading", "[" + bar + "] " + percentage + "%"))
+                                    .build());
+                        }
+                    }
+                }
+            }
+
+            int exitCode = process.waitFor();
+            System.out.println("[YT-DLP LOG] Завершено с кодом: " + exitCode);
+
+            File result = exitCode == 0 ? findDownloadedFile(outputFile) : null;
+            if (result != null) {
+                tg.sendFile(chatId, result, lang);
+            } else {
+                tg.send(chatId, Messages.get(lang, "youtube_download_error"));
+            }
+            // Файл уже в Telegram (або завантаження не вдалось): прибираємо його і проміжні файли
+            DownloadsCleaner.deleteQuietly(result);
+            DownloadsCleaner.deleteDownloadLeftovers(outputFile);
+
+            tg.deleteQuietly(chatId, sentMsg.getMessageId());
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * yt-dlp may change the extension (merge, audio extraction), e.g. x.mp4 -> x.mp4.mp3 or x.mkv.
+     * Returns the expected file, or the finished file with the same base name, or null.
+     */
+    static File findDownloadedFile(File expected) {
+        if (expected.exists()) return expected;
+        String name = expected.getName();
+        String base = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        File[] candidates = expected.getParentFile().listFiles((dir, n) -> n.startsWith(base)
+                && !n.endsWith(".part") && !n.endsWith(".ytdl") && !n.endsWith(".image")
+                && !n.endsWith(".webp") && !n.endsWith(".jpg") && !n.endsWith(".png"));
+        if (candidates == null || candidates.length == 0) return null;
+        File best = candidates[0];
+        for (File f : candidates) if (f.length() > best.length()) best = f;
+        return best;
+    }
+}

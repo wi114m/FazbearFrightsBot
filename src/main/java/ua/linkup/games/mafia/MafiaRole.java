@@ -1,3 +1,5 @@
+package ua.linkup.games.mafia;
+
 public enum MafiaRole {
     MAFIA("🔫 Мафія"),
     DOCTOR("💊 Лікар"),
