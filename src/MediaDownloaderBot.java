@@ -1286,9 +1286,8 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
             // Переписываем вызов через ProcessBuilder явно, чтобы иметь к нему доступ
             ProcessBuilder pb = new ProcessBuilder(
                     DownloaderAPI.YT_DLP_PATH,
-                    "--extractor-args", "youtube:player-client=web,default", // Використовуємо web-клієнт
-                    "--extractor-args", "youtube:po-token=web+", // Обхід нових захистів YouTube
-                    "--rm-cache-dir",
+                    // Клієнти YouTube обирає сам yt-dlp: ручні player-client/po-token швидко застарівають
+                    "--no-update",
                     "-x", "--audio-format", "mp3",
                     "--embed-thumbnail", "--add-metadata",
                     "--ffmpeg-location", DownloaderAPI.FFMPEG_PATH,
