@@ -4,7 +4,9 @@ import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.GetFile;
 import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
+import org.telegram.telegrambots.meta.api.methods.send.SendAudio;
 import org.telegram.telegrambots.meta.api.methods.send.SendDocument;
+import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendSticker;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
@@ -1417,7 +1419,40 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
         }
     }
 
+    /** Ліміт Bot API на завантаження файлу ботом (без Local Bot API Server). */
+    private static final long TELEGRAM_UPLOAD_LIMIT = 50L * 1024 * 1024;
+
+    /**
+     * Надсилає файл з плеєром Telegram: mp4 як відео (з прев'ю і стрімінгом),
+     * mp3/m4a як аудіо (назва й виконавець з ID3-тегів), решту як документ.
+     * Якщо Telegram не прийняв відео/аудіо, повторює документом.
+     */
     private void sendFile(long chatId, File file) {
+        if (file.length() > TELEGRAM_UPLOAD_LIMIT) {
+            sendLongMessage(chatId, String.format("⚠️ Файл завеликий для Telegram: %.1f МБ (ліміт 50 МБ).",
+                    file.length() / 1048576.0));
+            return;
+        }
+        String name = file.getName().toLowerCase(Locale.ROOT);
+        try {
+            if (name.endsWith(".mp4")) {
+                execute(SendVideo.builder()
+                        .chatId(String.valueOf(chatId))
+                        .video(new InputFile(file))
+                        .supportsStreaming(true)
+                        .build());
+                return;
+            }
+            if (name.endsWith(".mp3") || name.endsWith(".m4a")) {
+                execute(SendAudio.builder()
+                        .chatId(String.valueOf(chatId))
+                        .audio(new InputFile(file))
+                        .build());
+                return;
+            }
+        } catch (TelegramApiException e) {
+            System.err.println("Sending as media failed, retrying as document: " + e.getMessage());
+        }
         try {
             execute(SendDocument.builder()
                     .chatId(String.valueOf(chatId))
