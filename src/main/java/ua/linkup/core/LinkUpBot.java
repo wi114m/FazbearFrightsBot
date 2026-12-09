@@ -34,8 +34,8 @@ import java.util.concurrent.TimeUnit;
 public class LinkUpBot extends TelegramLongPollingBot {
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(5);
-    private final Tasks tasks = new Tasks();
     private final Telegram tg = new Telegram(this);
+    private final Tasks tasks = new Tasks(tg, scheduler);
     private final DownloadsCleaner cleaner = new DownloadsCleaner(new File(Config.DOWNLOADS_DIR));
     private final SubscriptionService subscription = new SubscriptionService(tg);
 
@@ -127,11 +127,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
             DownloadProvider provider = url == null ? null
                     : providers.stream().filter(p -> p.supports(url)).findFirst().orElse(null);
             if (provider == null) {
-                music.search(text, chatId, threadId, lang);
+                // Пошук триває ~2-3 с: не блокуємо потік, що приймає оновлення для всіх
+                tasks.light(() -> music.search(text, chatId, threadId, lang));
             } else if (provider.name().equals("twitter") && url.matches(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$")) {
                 tg.send(chatId, Messages.get(lang, "twitter_image"));
             } else {
-                tasks.heavy(provider.name(), () -> downloads.downloadLink(provider, chatId, url, lang));
+                tasks.heavy(provider.name(), chatId, lang, () -> downloads.downloadLink(provider, chatId, url, lang));
             }
         } catch (Exception e) {
             e.printStackTrace();

@@ -53,6 +53,17 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <!-- Tests never read the real .env and never see a real token -->
+                    <environmentVariables>
+                        <ENV_FILE>target/no-such.env</ENV_FILE>
+                        <BOT_TOKEN>0:test-token</BOT_TOKEN>
+                        <BOT_USERNAME>test_bot</BOT_USERNAME>
+                        <REQUIRE_SUBSCRIPTION>false</REQUIRE_SUBSCRIPTION>
+                        <MAX_HEAVY_TASKS>2</MAX_HEAVY_TASKS>
+                        <MAX_QUEUED_TASKS>2</MAX_QUEUED_TASKS>
+                    </environmentVariables>
+                </configuration>
             </plugin>
             <!-- Fat jar: target/linkup-bot.jar runs with `java -jar` -->
             <plugin>

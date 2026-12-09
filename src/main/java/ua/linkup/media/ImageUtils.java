@@ -1,6 +1,7 @@
 package ua.linkup.media;
 
 import ua.linkup.core.Config;
+import ua.linkup.core.Tasks;
 import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.image.BufferedImage;
@@ -44,7 +45,7 @@ public class ImageUtils {
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectErrorStream(true);
-            Process process = pb.start();
+            Process process = Tasks.start(pb);
 
             // Читаємо логи (обов'язково, щоб процес не завис)
             try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()))) {

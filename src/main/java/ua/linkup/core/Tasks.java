@@ -1,13 +1,134 @@
 package ua.linkup.core;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
- * Single entry point for background work, so the concurrency policy lives in one place.
+ * Background work with limits sized for a 2-core / 4 GB server.
+ * <ul>
+ *   <li>heavy: yt-dlp, ffmpeg, rembg, Stable Diffusion. At most MAX_HEAVY_TASKS run at once,
+ *       up to MAX_QUEUED_TASKS wait in line and are told their position. Each task has
+ *       TASK_TIMEOUT_MINUTES; on timeout the processes it started are killed.</li>
+ *   <li>light: short network calls such as music search, so they do not block the update thread.</li>
+ * </ul>
+ * Processes must be started through {@link #start(ProcessBuilder)} so a timeout can kill them.
  */
 public class Tasks {
 
-    /** Runs heavy work (yt-dlp, ffmpeg, rembg, Stable Diffusion) off the update thread. */
-    public void heavy(String name, Runnable work) {
-        Thread t = new Thread(work, "task-" + name);
-        t.start();
+    /** Processes started by the heavy task running on the current thread. */
+    private static final ThreadLocal<List<Process>> CURRENT_PROCESSES = new ThreadLocal<>();
+
+    private final Telegram tg;
+    private final ScheduledExecutorService scheduler;
+    private final ThreadPoolExecutor heavy;
+    private final ExecutorService light;
+    private final AtomicInteger waiting = new AtomicInteger();
+
+    public Tasks(Telegram tg, ScheduledExecutorService scheduler) {
+        this.tg = tg;
+        this.scheduler = scheduler;
+        int workers = (int) Math.max(1, Config.MAX_HEAVY_TASKS);
+        this.heavy = new ThreadPoolExecutor(workers, workers, 0, TimeUnit.MILLISECONDS,
+                new LinkedBlockingQueue<>((int) Math.max(1, Config.MAX_QUEUED_TASKS)), named("heavy"));
+        this.light = Executors.newFixedThreadPool(4, named("light"));
+    }
+
+    /**
+     * Queues heavy work for a chat. Tells the user their place in line if they must wait,
+     * or that the bot is busy if the queue is full.
+     */
+    public void heavy(String name, long chatId, String lang, Runnable work) {
+        int ahead = heavy.getActiveCount() >= heavy.getMaximumPoolSize() ? waiting.get() + 1 : 0;
+        Integer queueMsgId = ahead > 0 ? tg.sendForId(chatId, Messages.format(lang, "queue_position", ahead)) : null;
+        waiting.incrementAndGet();
+        try {
+            heavy.execute(() -> {
+                waiting.decrementAndGet();
+                tg.deleteQuietly(chatId, queueMsgId);
+                runWithTimeout(name, chatId, lang, work);
+            });
+        } catch (RejectedExecutionException e) {
+            waiting.decrementAndGet();
+            tg.deleteQuietly(chatId, queueMsgId);
+            tg.send(chatId, Messages.get(lang, "queue_full"));
+        }
+    }
+
+    /** Runs short work (network lookups) off the update thread. */
+    public void light(Runnable work) {
+        light.execute(() -> {
+            try {
+                work.run();
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        });
+    }
+
+    /** Starts a process that belongs to the current heavy task, so a timeout can kill it. */
+    public static Process start(ProcessBuilder pb) throws java.io.IOException {
+        Process process = pb.start();
+        List<Process> owned = CURRENT_PROCESSES.get();
+        if (owned != null) owned.add(process);
+        return process;
+    }
+
+    public int activeHeavy() { return heavy.getActiveCount(); }
+
+    public int queuedHeavy() { return heavy.getQueue().size(); }
+
+    /** Stops taking work and waits up to the given time for running tasks; true if all finished. */
+    public boolean shutdown(long timeout, TimeUnit unit) throws InterruptedException {
+        heavy.shutdown();
+        light.shutdown();
+        boolean done = heavy.awaitTermination(timeout, unit);
+        light.awaitTermination(1, TimeUnit.SECONDS);
+        if (!done) {
+            heavy.shutdownNow();
+            light.shutdownNow();
+        }
+        return done;
+    }
+
+    private void runWithTimeout(String name, long chatId, String lang, Runnable work) {
+        List<Process> owned = new CopyOnWriteArrayList<>();
+        CURRENT_PROCESSES.set(owned);
+        Thread worker = Thread.currentThread();
+        java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean();
+        ScheduledFuture<?> watchdog = scheduler.schedule(() -> {
+            timedOut.set(true);
+            System.err.println("Task " + name + " timed out after " + Config.TASK_TIMEOUT_MINUTES + " min, killing it");
+            owned.forEach(p -> p.descendants().forEach(ProcessHandle::destroyForcibly));
+            owned.forEach(Process::destroyForcibly);
+            worker.interrupt();
+        }, Config.TASK_TIMEOUT_MINUTES, TimeUnit.MINUTES);
+        try {
+            work.run();
+        } catch (Exception e) {
+            e.printStackTrace();
+        } finally {
+            watchdog.cancel(false);
+            CURRENT_PROCESSES.remove();
+            Thread.interrupted(); // clear a late interrupt so the pool thread is clean
+            if (timedOut.get()) tg.send(chatId, Messages.get(lang, "task_timeout"));
+        }
+    }
+
+    private static java.util.concurrent.ThreadFactory named(String prefix) {
+        AtomicInteger n = new AtomicInteger();
+        return r -> {
+            Thread t = new Thread(r, prefix + "-" + n.incrementAndGet());
+            t.setDaemon(false);
+            return t;
+        };
     }
 }

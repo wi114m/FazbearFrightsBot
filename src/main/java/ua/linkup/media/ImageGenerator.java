@@ -42,14 +42,14 @@ public class ImageGenerator {
     private void generate(long chatId, String prompt, String lang) {
         tg.send(chatId, Messages.get(lang, "gen_start"));
 
-        tasks.heavy("imagine", () -> {
+        tasks.heavy("imagine", chatId, lang, () -> {
             File resultFile = new File(downloadsDir, "gen_" + UUID.randomUUID() + ".png");
             try {
                 // Аргументи: 1 - текст, 2 - шлях для збереження
                 ProcessBuilder pb = new ProcessBuilder(Config.PYTHON_PATH, Config.GEN_SCRIPT_PATH,
                         prompt, resultFile.getAbsolutePath());
                 pb.redirectErrorStream(true);
-                Process process = pb.start();
+                Process process = Tasks.start(pb);
 
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                     String line;

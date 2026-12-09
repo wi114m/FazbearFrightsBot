@@ -44,6 +44,14 @@ public final class Config {
     public static final String DOWNLOADS_DIR = get("DOWNLOADS_DIR", "downloads");
     /** Leftover files in DOWNLOADS_DIR older than this are removed by the hourly sweeper. */
     public static final long DOWNLOADS_MAX_AGE_HOURS = number("DOWNLOADS_MAX_AGE_HOURS", 6);
+    // --- Heavy-task queue (yt-dlp, ffmpeg, rembg, Stable Diffusion) ---
+    /** Heavy tasks running at once; 2 fits a 2-core / 4 GB server. */
+    public static final long MAX_HEAVY_TASKS = number("MAX_HEAVY_TASKS", 2);
+    /** Tasks that may wait in line; beyond this the user is told the bot is busy. */
+    public static final long MAX_QUEUED_TASKS = number("MAX_QUEUED_TASKS", 20);
+    /** A task running longer than this is stopped and its processes are killed. */
+    public static final long TASK_TIMEOUT_MINUTES = number("TASK_TIMEOUT_MINUTES", 10);
+
     /** How long a positive channel-subscription check is trusted before asking Telegram again. */
     public static final long SUBSCRIPTION_CACHE_MINUTES = number("SUBSCRIPTION_CACHE_MINUTES", 10);
 

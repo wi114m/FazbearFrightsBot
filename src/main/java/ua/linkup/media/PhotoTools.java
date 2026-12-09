@@ -103,7 +103,7 @@ public class PhotoTools {
         tg.answerCallback(callbackId, Messages.get(lang, "ai_toast"));
         Integer statusId = tg.sendForId(chatId, Messages.get(lang, "ai_processing"));
 
-        tasks.heavy("upscale", () -> {
+        tasks.heavy("upscale", chatId, lang, () -> {
             try {
                 File downloadedFile = tg.downloadPhoto(fileId, downloadsDir);
                 if (downloadedFile == null) return;
@@ -134,7 +134,7 @@ public class PhotoTools {
         Integer statusId = tg.sendForId(chatId, Messages.format(lang, "bg_processing", "[░░░░░░░░░░] 0%"));
         if (statusId == null) return;
 
-        tasks.heavy("remove-bg", () -> {
+        tasks.heavy("remove-bg", chatId, lang, () -> {
             AtomicBoolean processing = new AtomicBoolean(true);
 
             // --- Анімація прогресу: rembg не повідомляє відсотки, тож рахуємо до 90% ---
@@ -162,7 +162,7 @@ public class PhotoTools {
                 ProcessBuilder pb = new ProcessBuilder(Config.REMBG_PATH, "i",
                         downloadedFile.getAbsolutePath(), resultFile.getAbsolutePath());
                 pb.redirectErrorStream(true);
-                Process process = pb.start();
+                Process process = Tasks.start(pb);
 
                 StringBuilder outputLog = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
@@ -206,7 +206,7 @@ public class PhotoTools {
         Integer statusId = tg.sendForId(chatId, Messages.format(lang, "sticker_processing", "0%"));
         if (statusId == null) return;
 
-        tasks.heavy("sticker", () -> {
+        tasks.heavy("sticker", chatId, lang, () -> {
             File downloadedFile = null, noBgFile = null, stickerFile = null;
             try {
                 downloadedFile = tg.downloadPhoto(fileId, downloadsDir);
@@ -217,9 +217,9 @@ public class PhotoTools {
                 tg.editQuietly(chatId, statusId, Messages.format(lang, "sticker_processing", "30% (Removing BG...)"));
 
                 // stdout/stderr rembg ніхто не читає, тож у DISCARD: інакше повний буфер підвісить процес
-                Process pRembg = new ProcessBuilder(Config.REMBG_PATH, "i",
+                Process pRembg = Tasks.start(new ProcessBuilder(Config.REMBG_PATH, "i",
                         downloadedFile.getAbsolutePath(), noBgFile.getAbsolutePath())
-                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD));
                 pRembg.waitFor();
 
                 if (!noBgFile.exists()) {
@@ -231,7 +231,7 @@ public class PhotoTools {
                 tg.editQuietly(chatId, statusId, Messages.format(lang, "sticker_processing", "70% (Converting...)"));
 
                 // Вимога Telegram: одна сторона 512px, інша <= 512px, формат WebP
-                Process pFfmpeg = new ProcessBuilder(
+                Process pFfmpeg = Tasks.start(new ProcessBuilder(
                         Config.FFMPEG_PATH,
                         "-i", noBgFile.getAbsolutePath(),
                         "-vf", "scale='if(gt(iw,ih),512,-1)':'if(gt(iw,ih),-1,512)'",
@@ -240,7 +240,7 @@ public class PhotoTools {
                         "-compression_level", "6",
                         "-loop", "0",
                         stickerFile.getAbsolutePath())
-                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD));
                 pFfmpeg.waitFor();
 
                 if (stickerFile.exists()) {

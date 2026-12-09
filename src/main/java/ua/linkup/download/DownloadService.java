@@ -6,6 +6,7 @@ import org.telegram.telegrambots.meta.api.objects.Message;
 import ua.linkup.core.Config;
 import ua.linkup.core.DownloadsCleaner;
 import ua.linkup.core.Messages;
+import ua.linkup.core.Tasks;
 import ua.linkup.core.Telegram;
 import ua.linkup.security.InputValidator;
 
@@ -36,7 +37,7 @@ public class DownloadService {
             if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
             File outputFile = new File(downloadsDir, "download_" + UUID.randomUUID() + "." + provider.extension());
             // stderr у той самий потік: інакше помилки yt-dlp не видно, а повний буфер може підвісити процес
-            Process process = new ProcessBuilder(provider.command(safeUrl, outputFile)).redirectErrorStream(true).start();
+            Process process = Tasks.start(new ProcessBuilder(provider.command(safeUrl, outputFile)).redirectErrorStream(true));
             runWithProgress(chatId, process, lang, outputFile);
         } catch (Exception e) {
             e.printStackTrace();
@@ -64,7 +65,7 @@ public class DownloadService {
                     "https://www.youtube.com/watch?v=" + song.videoId
             );
             pb.redirectErrorStream(true);
-            runWithProgress(chatId, pb.start(), lang, outputFile);
+            runWithProgress(chatId, Tasks.start(pb), lang, outputFile);
         } catch (Exception e) {
             e.printStackTrace();
             tg.send(chatId, Messages.get(lang, "youtube_download_error"));
