@@ -3,6 +3,7 @@ package ua.linkup.core;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.telegram.telegrambots.bots.DefaultBotOptions;
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
@@ -60,7 +61,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
     private final AdminCommands admin = new AdminCommands(tg, mafia);
 
     public LinkUpBot(Database db) {
-        super();
+        super(botOptions(), Config.BOT_TOKEN);
         this.db = db;
         this.users = new UserDao(db);
         this.downloads = new DownloadService(tg, cleaner.dir(), new DownloadDao(db), new FileCacheDao(db));
@@ -70,6 +71,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
             cleaner.sweep();
             subscription.purgeExpired();
         }, 1, 60, TimeUnit.MINUTES);
+    }
+
+    private static DefaultBotOptions botOptions() {
+        DefaultBotOptions options = new DefaultBotOptions();
+        options.setBaseUrl(Config.TELEGRAM_API_URL + "bot");
+        return options;
     }
 
     @Override public String getBotUsername() { return Config.BOT_USERNAME; }
@@ -194,7 +201,23 @@ public class LinkUpBot extends TelegramLongPollingBot {
         mafia.handleCallback(callback);
     }
 
-    /** Sets the command menu: /start (+/imagine) for everyone, plus admin commands for ADMIN_IDS. */
+    /**
+     * Graceful stop: no new heavy work, wait up to waitSeconds for running downloads
+     * (killing what is left after that), then stop timers. The caller stops polling first
+     * and closes the database after.
+     */
+    public void shutdown(long waitSeconds) {
+        try {
+            int running = tasks.activeHeavy(), queued = tasks.queuedHeavy();
+            if (running + queued > 0) log.info("Waiting up to {} s for {} running and {} queued task(s)", waitSeconds, running, queued);
+            if (!tasks.shutdown(waitSeconds, TimeUnit.SECONDS)) log.warn("Tasks did not finish in {} s, stopped them", waitSeconds);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        scheduler.shutdownNow();
+    }
+
+    /** Sets the command menu:/start (+/imagine) for everyone, plus admin commands for ADMIN_IDS. */
     public void registerCommands() {
         List<BotCommand> defaultCommands = new ArrayList<>();
         defaultCommands.add(new BotCommand("/start", "Start the bot"));

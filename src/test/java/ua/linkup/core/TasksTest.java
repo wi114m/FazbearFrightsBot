@@ -94,4 +94,22 @@ class TasksTest {
         tasks.heavy("ok", 1, "en", done::countDown);
         assertTrue(done.await(5, TimeUnit.SECONDS));
     }
+
+    @Test
+    void shutdownWaitsForRunningTaskAndRefusesNewOnes() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicInteger finished = new AtomicInteger();
+        tasks.heavy("slow", 1, "en", () -> {
+            started.countDown();
+            try { Thread.sleep(300); } catch (InterruptedException ignored) {}
+            finished.incrementAndGet();
+        });
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        assertTrue(tasks.shutdown(5, TimeUnit.SECONDS));
+        assertEquals(1, finished.get());
+
+        tasks.heavy("late", 1, "en", finished::incrementAndGet);
+        assertTrue(tg.sent.contains(Messages.get("en", "queue_full")), tg.sent.toString());
+        assertEquals(1, finished.get());
+    }
 }

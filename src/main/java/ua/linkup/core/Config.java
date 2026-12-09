@@ -42,6 +42,9 @@ public final class Config {
     public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "gen.py");
     public static final String REALESRGAN_PATH = get("REALESRGAN_PATH", "");
     public static final String DOWNLOADS_DIR = get("DOWNLOADS_DIR", "downloads");
+    /** Bot API endpoint; point it at a Local Bot API Server (2 GB uploads) when one runs. */
+    public static final String TELEGRAM_API_URL = withSlash(get("TELEGRAM_API_URL", "https://api.telegram.org/"));
+
     /** SQLite file: users, download history, Telegram file_id cache. */
     public static final String DB_PATH = get("DB_PATH", "data/bot.db");
     /** Leftover files in DOWNLOADS_DIR older than this are removed by the hourly sweeper. */
@@ -65,6 +68,10 @@ public final class Config {
     public static final boolean FEATURE_REMOVE_BG = flag("FEATURE_REMOVE_BG", true);
 
     private Config() {}
+
+    private static String withSlash(String url) {
+        return url.endsWith("/") ? url : url + "/";
+    }
 
     public static boolean isAdmin(long userId) {
         return ADMIN_IDS.contains(userId);
