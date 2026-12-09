@@ -12,6 +12,9 @@ public interface DownloadProvider {
     /** True if this provider handles the (already validated) URL. */
     boolean supports(String url);
 
+    /** True for audio sources (SoundCloud, YouTube music): the result is an mp3, not a video. */
+    default boolean audio() { return false; }
+
     /** File extension of the result, without the dot. */
     String extension();
 

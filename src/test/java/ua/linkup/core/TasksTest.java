@@ -16,7 +16,7 @@ class TasksTest {
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
     private final FakeTelegram tg = new FakeTelegram();
-    private final Tasks tasks = new Tasks(tg, scheduler);
+    private final Tasks tasks = new Tasks(tg, scheduler, 100);
 
     @AfterEach
     void stop() throws InterruptedException {
@@ -123,5 +123,22 @@ class TasksTest {
         release.countDown();
         assertTrue(tasks.shutdown(5, TimeUnit.SECONDS));
         assertEquals(2, ran.get(), "running tasks finish, the cancelled one never runs");
+    }
+
+    @Test
+    void oneChatCannotFillTheQueue() throws Exception {
+        Tasks limited = new Tasks(tg, scheduler, 2);
+        CountDownLatch release = new CountDownLatch(1);
+        Runnable block = () -> { try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {} };
+        limited.heavy("a", 5, "en", block);
+        limited.heavy("b", 5, "en", block);
+        limited.heavy("c", 5, "en", block); // third from the same chat
+        assertTrue(tg.sent.contains(Messages.format("en", "too_many_tasks", 2L)), tg.sent.toString());
+
+        CountDownLatch other = new CountDownLatch(1);
+        limited.heavy("d", 6, "en", other::countDown); // another chat still gets in line
+        release.countDown();
+        assertTrue(other.await(5, TimeUnit.SECONDS));
+        assertTrue(limited.shutdown(5, TimeUnit.SECONDS));
     }
 }

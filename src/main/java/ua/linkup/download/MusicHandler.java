@@ -51,7 +51,7 @@ public class MusicHandler {
             tg.send(chatId, Messages.get(lang, "youtube_not_found"));
         } else if (found.size() <= 2) {
             results.put(chatId, found);
-            tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(found.get(0), userId, chatId, lang));
+            queueSong(found.get(0), userId, chatId, lang);
         } else {
             results.put(chatId, found);
             sendMenu(chatId, threadId, found, lang);
@@ -110,7 +110,14 @@ public class MusicHandler {
         if (selected == null) { tg.send(chatId, Messages.get(lang, "youtube_choice_error")); return; }
 
         tg.answerCallback(callback.getId(), Messages.get(lang, "callback_downloading"));
-        tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(selected, callback.getFrom().getId(), chatId, lang));
+        queueSong(selected, callback.getFrom().getId(), chatId, lang);
+    }
+
+    /** Sends the track from the file_id cache if someone downloaded it before, otherwise queues it. */
+    private void queueSong(YouTubeSong song, long userId, long chatId, String lang) {
+        String url = Links.youtubeWatchUrl(song.videoId);
+        if (downloads.sendCached(DownloadService.songKey(song.videoId), userId, chatId, "youtube-music", url, null)) return;
+        tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(song, userId, chatId, lang));
     }
 
     private static String pageTitle(List<YouTubeSong> found, int page, String lang) {

@@ -37,10 +37,18 @@ public class Tasks {
     private final ThreadPoolExecutor heavy;
     private final ExecutorService light;
     private final AtomicInteger waiting = new AtomicInteger();
+    /** Heavy tasks per chat, running or queued. */
+    private final java.util.Map<Long, Integer> perChat = new java.util.concurrent.ConcurrentHashMap<>();
+    private final long maxPerChat;
 
     public Tasks(Telegram tg, ScheduledExecutorService scheduler) {
+        this(tg, scheduler, Config.MAX_TASKS_PER_CHAT);
+    }
+
+    Tasks(Telegram tg, ScheduledExecutorService scheduler, long maxPerChat) {
         this.tg = tg;
         this.scheduler = scheduler;
+        this.maxPerChat = Math.max(1, maxPerChat);
         int workers = (int) Math.max(1, Config.MAX_HEAVY_TASKS);
         this.heavy = new ThreadPoolExecutor(workers, workers, 0, TimeUnit.MILLISECONDS,
                 new LinkedBlockingQueue<>((int) Math.max(1, Config.MAX_QUEUED_TASKS)), named("heavy"));
@@ -52,6 +60,13 @@ public class Tasks {
      * or that the bot is busy if the queue is full.
      */
     public void heavy(String name, long chatId, String lang, Runnable work) {
+        // Одна людина не займає всю чергу: не більше MAX_TASKS_PER_CHAT задач на чат (адмінів не обмежуємо)
+        int mine = perChat.merge(chatId, 1, Integer::sum);
+        if (mine > maxPerChat && !Config.isAdmin(chatId)) {
+            release(chatId);
+            tg.send(chatId, Messages.format(lang, "too_many_tasks", maxPerChat));
+            return;
+        }
         int ahead = heavy.getActiveCount() >= heavy.getMaximumPoolSize() ? waiting.get() + 1 : 0;
         Integer queueMsgId = ahead > 0 ? tg.sendForId(chatId, Messages.format(lang, "queue_position", ahead)) : null;
         waiting.incrementAndGet();
@@ -59,13 +74,22 @@ public class Tasks {
             heavy.execute(new Queued(chatId, lang, queueMsgId, () -> {
                 waiting.decrementAndGet();
                 tg.deleteQuietly(chatId, queueMsgId);
-                runWithTimeout(name, chatId, lang, work);
+                try {
+                    runWithTimeout(name, chatId, lang, work);
+                } finally {
+                    release(chatId);
+                }
             }));
         } catch (RejectedExecutionException e) {
+            release(chatId);
             waiting.decrementAndGet();
             tg.deleteQuietly(chatId, queueMsgId);
             tg.send(chatId, Messages.get(lang, "queue_full"));
         }
+    }
+
+    private void release(long chatId) {
+        perChat.computeIfPresent(chatId, (k, n) -> n <= 1 ? null : n - 1);
     }
 
     /** A heavy task still waiting in line: who to tell if it is cancelled. */
@@ -83,6 +107,7 @@ public class Tasks {
         for (Runnable r : dropped) {
             waiting.decrementAndGet();
             if (r instanceof Queued q) {
+                release(q.chatId());
                 tg.deleteQuietly(q.chatId(), q.queueMsgId());
                 tg.send(q.chatId(), Messages.get(q.lang(), messageKey));
             }

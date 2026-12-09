@@ -39,8 +39,15 @@ public class DownloadsCleaner {
             int removed = 0;
             long freed = 0;
             for (File file : files) {
-                if (!file.isFile() || PROTECTED.contains(file.getName())) continue;
-                if (file.lastModified() >= cutoff) continue;
+                if (PROTECTED.contains(file.getName()) || file.lastModified() >= cutoff) continue;
+                if (file.isDirectory() && file.getName().startsWith("audio_")) {
+                    // per-download folder left by a crash: its files first, then the folder
+                    File[] inner = file.listFiles();
+                    if (inner != null) for (File f : inner) { long size = f.length(); if (f.delete()) { removed++; freed += size; } }
+                    file.delete();
+                    continue;
+                }
+                if (!file.isFile()) continue;
                 long size = file.length();
                 if (file.delete()) { removed++; freed += size; }
             }

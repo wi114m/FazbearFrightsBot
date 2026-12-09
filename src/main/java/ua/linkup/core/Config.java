@@ -49,6 +49,14 @@ public final class Config {
     public static final String DB_PATH = get("DB_PATH", "data/bot.db");
     /** Leftover files in DOWNLOADS_DIR older than this are removed by the hourly sweeper. */
     public static final long DOWNLOADS_MAX_AGE_HOURS = number("DOWNLOADS_MAX_AGE_HOURS", 6);
+    // --- Limits for users ---
+    /** Tracks longer than this are not downloaded as mp3 (they would not fit into 50 MB). */
+    public static final long MAX_AUDIO_MINUTES = number("MAX_AUDIO_MINUTES", 40);
+    /** Requests (links, searches, photo tools) a user may send per minute; admins are not limited. */
+    public static final long RATE_LIMIT_PER_MINUTE = number("RATE_LIMIT_PER_MINUTE", 8);
+    /** Heavy tasks one chat may have running or queued at once, so one person cannot fill the queue. */
+    public static final long MAX_TASKS_PER_CHAT = number("MAX_TASKS_PER_CHAT", 3);
+
     // --- Power outages ---
     /** auto = detect (Linux sysfs / Windows); mains or battery = pretend, for tests. */
     public static final String POWER_OVERRIDE = get("POWER_OVERRIDE", "auto");

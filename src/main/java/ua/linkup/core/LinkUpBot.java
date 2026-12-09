@@ -17,6 +17,7 @@ import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import ua.linkup.admin.AdminCommands;
 import ua.linkup.download.DownloadProvider;
 import ua.linkup.download.DownloadService;
+import ua.linkup.download.LinkHandler;
 import ua.linkup.download.MusicHandler;
 import ua.linkup.download.YtDlpVideoProvider;
 import ua.linkup.games.mafia.MafiaGame;
@@ -26,7 +27,6 @@ import ua.linkup.power.PowerGate;
 import ua.linkup.power.PowerMonitor;
 import ua.linkup.power.PowerReader;
 import ua.linkup.power.PowerStats;
-import ua.linkup.security.InputValidator;
 import ua.linkup.storage.Database;
 import ua.linkup.storage.DownloadDao;
 import ua.linkup.storage.FileCacheDao;
@@ -59,10 +59,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
     private final PowerMonitor power;
     private final PowerGate powerGate;
     private final PowerStats powerStats;
+    private final RateLimiter rateLimiter = new RateLimiter(Config.RATE_LIMIT_PER_MINUTE, 60_000);
 
     private final List<DownloadProvider> providers = YtDlpVideoProvider.defaults();
     private final DownloadService downloads;
     private final MusicHandler music;
+    private final LinkHandler links;
     private final PhotoTools photos = new PhotoTools(tg, tasks, cleaner.dir());
     private final ImageGenerator imageGenerator = new ImageGenerator(tg, tasks, cleaner.dir());
     private final MafiaGame mafia = new MafiaGame(tg, subscription, scheduler);
@@ -74,6 +76,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
         this.users = new UserDao(db);
         this.downloads = new DownloadService(tg, cleaner.dir(), new DownloadDao(db), new FileCacheDao(db));
         this.music = new MusicHandler(tg, downloads, tasks);
+        this.links = new LinkHandler(tg, tasks, downloads, providers);
 
         // Світло: стан живлення і "пульс"; до старту polling, щоб старі повідомлення вже знали про відключення
         PowerDao powerDao = new PowerDao(db);
@@ -88,6 +91,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
             cleaner.sweep();
             subscription.purgeExpired();
             powerGate.purge();
+            rateLimiter.purge();
         }, 1, 60, TimeUnit.MINUTES);
     }
 
@@ -136,7 +140,9 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (update.hasMessage()) {
             Message message = update.getMessage();
             if (message.hasPhoto()) {
-                photos.showMenu(message.getChatId(), message.getPhoto(), Messages.langOf(message.getFrom()));
+                String lang = Messages.langOf(message.getFrom());
+                if (rateLimited(message.getFrom().getId(), message.getChatId(), lang, null)) return;
+                photos.showMenu(message.getChatId(), message.getPhoto(), lang);
             } else if (message.hasText()) {
                 handleText(message);
             }
@@ -172,19 +178,13 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (mafia.handleMessage(text, chatId, threadId, isTopicMessage, userId)) return;
 
         // 3. Посилання та пошук музики (лише якщо це не гра і не команда).
-        // Беремо лише перевірене http(s)-посилання з тексту, а не весь текст:
+        // LinkHandler бере лише перевірене http(s)-посилання з тексту, а не весь текст:
         // інакше повідомлення на кшталт "--exec=... tiktok.com" пішло б у yt-dlp як опція.
         try {
-            String url = InputValidator.extractUrl(text);
-            DownloadProvider provider = url == null ? null
-                    : providers.stream().filter(p -> p.supports(url)).findFirst().orElse(null);
-            if (provider == null) {
+            if (rateLimited(userId, chatId, lang, null)) return;
+            if (!links.handle(text, userId, chatId, lang)) {
                 // Пошук триває ~2-3 с: не блокуємо потік, що приймає оновлення для всіх
                 tasks.light(() -> music.search(text, userId, chatId, threadId, lang));
-            } else if (provider.name().equals("twitter") && url.matches(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$")) {
-                tg.send(chatId, Messages.get(lang, "twitter_image"));
-            } else {
-                tasks.heavy(provider.name(), chatId, lang, () -> downloads.downloadLink(provider, userId, chatId, url, lang));
             }
         } catch (Exception e) {
             log.error("Unexpected error", e);
@@ -211,6 +211,11 @@ public class LinkUpBot extends TelegramLongPollingBot {
         String lang = Messages.langOf(callback.getFrom());
         long chatId = callback.getMessage().getChatId();
 
+        // Кнопки, що запускають важку роботу, рахуються в той самий ліміт, що й повідомлення
+        String data = callback.getData() == null ? "" : callback.getData();
+        if ((data.startsWith("SONG_") || data.startsWith("AUDIO_") || data.startsWith("IMG_"))
+                && rateLimited(callback.getFrom().getId(), chatId, lang, callback.getId())) return;
+
         if (SubscriptionService.CHECK_CALLBACK.equals(callback.getData())) {
             if (subscription.isSubscribed(callback.getFrom().getId())) {
                 tg.answerCallback(callback.getId(), Messages.get(lang, "sub_thanks"));
@@ -223,7 +228,22 @@ public class LinkUpBot extends TelegramLongPollingBot {
         }
         if (photos.handleCallback(callback, lang)) return;
         if (music.handleCallback(callback, lang)) return;
+        if (links.handleCallback(callback, lang)) return;
         mafia.handleCallback(callback);
+    }
+
+    /**
+     * Anti-spam: true if the user sent more than RATE_LIMIT_PER_MINUTE requests in the last minute.
+     * They are told once per minute; a button gets a short popup instead.
+     */
+    private boolean rateLimited(long userId, long chatId, String lang, String callbackId) {
+        if (Config.isAdmin(userId)) return false;
+        RateLimiter.Decision d = rateLimiter.check(userId);
+        if (d.allowed()) return false;
+        String text = Messages.format(lang, "rate_limited", d.waitSeconds());
+        if (callbackId != null) tg.answerCallback(callbackId, text);
+        else if (d.tellUser()) tg.send(chatId, text);
+        return true;
     }
 
     /**

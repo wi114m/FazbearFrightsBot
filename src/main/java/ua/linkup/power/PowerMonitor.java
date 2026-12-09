@@ -68,7 +68,7 @@ public class PowerMonitor {
             // The bot went down during an outage (the battery ran out?). If power is back, it ended about now.
             if (current.onMains()) {
                 dao.closeOpen(now);
-                log.info("Power came back while the bot was off (outage since {})", open.startedAt());
+                log.info("Power came back while the bot was off (outage started {} min ago)", (now - open.startedAt()) / 60000);
             } else {
                 outageStart = open.startedAt();
             }

@@ -37,6 +37,11 @@ public final class InputValidator {
         return null;
     }
 
+    /** True if the text has an explicit http(s):// link (not just something that looks like a domain). */
+    public static boolean containsHttpUrl(String text) {
+        return text != null && URL_IN_TEXT.matcher(text).find();
+    }
+
     private static final Pattern BARE_URL_IN_TEXT =
             Pattern.compile("(?<![\\w@.-])(?:[a-z0-9-]+\\.)+[a-z]{2,}/\\S*", Pattern.CASE_INSENSITIVE);
 

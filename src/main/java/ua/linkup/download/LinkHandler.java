@@ -1,0 +1,107 @@
+package ua.linkup.download;
+
+import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import ua.linkup.core.Messages;
+import ua.linkup.core.Tasks;
+import ua.linkup.core.Telegram;
+import ua.linkup.security.InputValidator;
+
+import java.security.SecureRandom;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Links in messages: picks the provider, sends a cached copy if the link was downloaded
+ * before, otherwise queues the download. Videos get a "🎵 Audio only" button.
+ */
+public class LinkHandler {
+
+    static final String AUDIO_PREFIX = "AUDIO_";
+    /** Remembered links behind "audio only" buttons; older buttons answer "expired". */
+    private static final int MAX_AUDIO_BUTTONS = 5000;
+
+    private final Telegram tg;
+    private final Tasks tasks;
+    private final DownloadService downloads;
+    private final List<DownloadProvider> providers;
+    private final SecureRandom random = new SecureRandom();
+    /** Callback data is limited to 64 bytes, so the button carries a short token, not the URL. */
+    private final Map<String, String> audioLinks = Collections.synchronizedMap(
+            new LinkedHashMap<>(256, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                    return size() > MAX_AUDIO_BUTTONS;
+                }
+            });
+
+    public LinkHandler(Telegram tg, Tasks tasks, DownloadService downloads, List<DownloadProvider> providers) {
+        this.tg = tg;
+        this.tasks = tasks;
+        this.downloads = downloads;
+        this.providers = providers;
+    }
+
+    /**
+     * Handles a message that contains a supported link (or an explicit http link we do not support).
+     * Returns false if the text has no link: then it is a song search.
+     */
+    public boolean handle(String text, long userId, long chatId, String lang) {
+        String url = InputValidator.extractUrl(text);
+        if (url == null) return false;
+        DownloadProvider provider = providers.stream().filter(p -> p.supports(url)).findFirst().orElse(null);
+        if (provider == null) {
+            // "vm.tiktok.com/x"-style text without http may still be a song title: search then
+            if (!InputValidator.containsHttpUrl(text)) return false;
+            tg.send(chatId, Messages.get(lang, "unsupported_link"));
+            return true;
+        }
+        if (provider.name().equals("twitter") && url.matches(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$")) {
+            tg.send(chatId, Messages.get(lang, "twitter_image"));
+            return true;
+        }
+
+        if (provider.audio()) {
+            queueAudio(provider.name(), userId, chatId, url, lang);
+            return true;
+        }
+        InlineKeyboardMarkup audioButton = audioButton(url, lang);
+        if (downloads.sendCached(DownloadService.videoKey(url), userId, chatId, provider.name(), url, audioButton)) return true;
+        tasks.heavy(provider.name(), chatId, lang,
+                () -> downloads.downloadVideo(provider, userId, chatId, url, lang, audioButton));
+        return true;
+    }
+
+    /** True if the callback is an "audio only" button; then it is handled here. */
+    public boolean handleCallback(CallbackQuery callback, String lang) {
+        String data = callback.getData();
+        if (data == null || !data.startsWith(AUDIO_PREFIX)) return false;
+        String url = audioLinks.get(data.substring(AUDIO_PREFIX.length()));
+        long chatId = callback.getMessage().getChatId();
+        if (url == null) {
+            tg.answerCallback(callback.getId(), Messages.get(lang, "callback_expired"));
+            return true;
+        }
+        tg.answerCallback(callback.getId(), Messages.get(lang, "callback_downloading"));
+        queueAudio("audio", callback.getFrom().getId(), chatId, url, lang);
+        return true;
+    }
+
+    private void queueAudio(String source, long userId, long chatId, String url, String lang) {
+        if (downloads.sendCached(DownloadService.audioKey(url), userId, chatId, source, url, null)) return;
+        tasks.heavy(source, chatId, lang, () -> downloads.downloadAudio(source, userId, chatId, url, lang));
+    }
+
+    private InlineKeyboardMarkup audioButton(String url, String lang) {
+        String token = Long.toString(random.nextLong() & Long.MAX_VALUE, 36);
+        audioLinks.put(token, url);
+        return InlineKeyboardMarkup.builder()
+                .keyboardRow(Collections.singletonList(InlineKeyboardButton.builder()
+                        .text(Messages.get(lang, "btn_audio_only"))
+                        .callbackData(AUDIO_PREFIX + token)
+                        .build()))
+                .build();
+    }
+}
