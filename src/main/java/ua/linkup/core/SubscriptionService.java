@@ -1,5 +1,8 @@
 package ua.linkup.core;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.meta.api.methods.groupadministration.GetChatMember;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.User;
@@ -15,6 +18,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Mandatory channel subscription (REQUIRE_SUBSCRIPTION / CHANNEL_ID). */
 public class SubscriptionService {
+
+    private static final Logger log = LoggerFactory.getLogger(SubscriptionService.class);
 
     public static final String CHECK_CALLBACK = "CHECK_SUBSCRIPTION";
 
@@ -50,7 +55,7 @@ public class SubscriptionService {
             }
             return subscribed;
         } catch (TelegramApiException e) {
-            System.err.println("Помилка перевірки підписки (перевір, чи бот адмін каналу): " + e.getMessage());
+            log.warn("Помилка перевірки підписки (перевір, чи бот адмін каналу): " + e.getMessage());
             return false;
         }
     }

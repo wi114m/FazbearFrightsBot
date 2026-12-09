@@ -1,5 +1,8 @@
 package ua.linkup.download;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -20,6 +23,8 @@ import java.util.UUID;
 
 /** Music search on YouTube: yt-dlp first, YouTube Data API v3 as fallback. */
 public final class YouTubeSearch {
+
+    private static final Logger log = LoggerFactory.getLogger(YouTubeSearch.class);
 
     private static final Gson gson = new Gson();
     private static final HttpClient client = HttpClient.newHttpClient();
@@ -43,7 +48,7 @@ public final class YouTubeSearch {
         if (!results.isEmpty()) return results;
 
         if (Config.YOUTUBE_API_KEY.isEmpty()) return results;
-        System.err.println("yt-dlp search returned nothing, falling back to YouTube Data API");
+        log.warn("yt-dlp search returned nothing, falling back to YouTube Data API");
         return searchWithApi(query);
     }
 
@@ -84,7 +89,7 @@ public final class YouTubeSearch {
             }
             if (process.isAlive()) process.destroy();
         } catch (Exception e) {
-            System.err.println("yt-dlp search failed: " + e.getMessage());
+            log.warn("yt-dlp search failed: " + e.getMessage());
             if (process != null) process.destroyForcibly();
         }
         return results;
@@ -113,8 +118,8 @@ public final class YouTubeSearch {
 
             // --- ДІАГНОСТИКА ПОМИЛОК ---
             if (searchResponse.statusCode() != 200) {
-                System.err.println("YouTube Search Error: " + searchResponse.statusCode());
-                System.err.println("Error Body: " + searchResponse.body()); // <-- ЦЕ ПОКАЖЕ ТОЧНУ ПРИЧИНУ
+                log.warn("YouTube Search Error: " + searchResponse.statusCode());
+                log.warn("Error Body: " + searchResponse.body()); // <-- ЦЕ ПОКАЖЕ ТОЧНУ ПРИЧИНУ
                 return results;
             }
             // ----------------------------
@@ -143,7 +148,7 @@ public final class YouTubeSearch {
             HttpResponse<String> detailsResponse = client.send(detailsRequest, HttpResponse.BodyHandlers.ofString());
 
             if (detailsResponse.statusCode() != 200) {
-                System.err.println("YouTube Details Error: " + detailsResponse.statusCode());
+                log.warn("YouTube Details Error: " + detailsResponse.statusCode());
                 return results;
             }
 
@@ -185,7 +190,7 @@ public final class YouTubeSearch {
             }
 
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         }
 
         return results.size() > 10 ? results.subList(0, 10) : results;

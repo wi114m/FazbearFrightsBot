@@ -1,5 +1,8 @@
 package ua.linkup.download;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import ua.linkup.core.Config;
@@ -21,6 +24,8 @@ import java.util.UUID;
  * alternatives if yt-dlp breaks for a site.
  */
 public final class LegacyDownloaders {
+
+    private static final Logger log = LoggerFactory.getLogger(LegacyDownloaders.class);
 
     private static final Gson gson = new Gson();
     private static final HttpClient client = HttpClient.newHttpClient();
@@ -45,7 +50,7 @@ public final class LegacyDownloaders {
             String downloadUrl = json.getAsJsonObject("data").get("play").getAsString();
             return downloadFile(downloadUrl, "tiktok_" + UUID.randomUUID() + ".mp4");
         } catch (Exception e) {
-            System.err.println("Failed to fetch TikTok video: " + e.getMessage());
+            log.warn("Failed to fetch TikTok video: " + e.getMessage());
             return null;
         }
     }
@@ -102,20 +107,20 @@ public final class LegacyDownloaders {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    System.out.println("[yt-dlp] " + line);
+                    log.info("[yt-dlp] " + line);
                 }
             }
 
             int exitCode = process.waitFor();
             if (exitCode != 0) {
-                System.err.println("yt-dlp завершився з кодом: " + exitCode);
+                log.warn("yt-dlp завершився з кодом: " + exitCode);
                 return null;
             }
 
             File downloaded = new File(downloadsDir, fileName);
             return downloaded.exists() ? downloaded.getAbsolutePath() : null;
         } catch (Exception e) {
-            System.err.println("Failed to download Instagram media: " + e.getMessage());
+            log.warn("Failed to download Instagram media: " + e.getMessage());
             return null;
         }
     }
@@ -131,7 +136,7 @@ public final class LegacyDownloaders {
             }
             return file.getAbsolutePath();
         } catch (Exception e) {
-            System.err.println("Failed to download file: " + e.getMessage());
+            log.warn("Failed to download file: " + e.getMessage());
             return null;
         }
     }

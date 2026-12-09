@@ -1,5 +1,8 @@
 package ua.linkup.games.mafia;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.meta.api.methods.send.SendChatAction;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
@@ -27,6 +30,8 @@ import java.util.concurrent.TimeUnit;
  * The day/night/voting logic is not written yet.
  */
 public class MafiaGame {
+
+    private static final Logger log = LoggerFactory.getLogger(MafiaGame.class);
 
     private static final int REGISTRATION_SECONDS = 60;
 
@@ -154,7 +159,7 @@ public class MafiaGame {
             }, 1, 1, TimeUnit.SECONDS);
             session.setCurrentTimer(timer);
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         }
     }
 
@@ -280,7 +285,7 @@ public class MafiaGame {
                     .text("🕵️‍♂️ *Гра МАФІЯ почалася!*\n\nУсім гравцям надіслано їхні ролі в особисті повідомлення (ЛС).\n\n🌃 *Настала ніч.* Місто засинає...")
                     .parseMode("Markdown")
                     .build());
-        } catch (TelegramApiException e) { e.printStackTrace(); }
+        } catch (TelegramApiException e) { log.error("Unexpected error", e); }
 
         for (MafiaPlayer player : players) {
             playerGames.put(player.getUserId(), key);

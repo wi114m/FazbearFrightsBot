@@ -1,5 +1,8 @@
 package ua.linkup.media;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import ua.linkup.core.Config;
 import ua.linkup.core.DownloadsCleaner;
 import ua.linkup.core.Messages;
@@ -14,6 +17,8 @@ import java.util.UUID;
 
 /** /imagine: Stable Diffusion through gen.py. Off unless FEATURE_IMAGINE=true. */
 public class ImageGenerator {
+
+    private static final Logger log = LoggerFactory.getLogger(ImageGenerator.class);
 
     private final Telegram tg;
     private final Tasks tasks;
@@ -54,7 +59,7 @@ public class ImageGenerator {
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
-                        System.out.println("AI_LOG: " + line);
+                        log.info("AI_LOG: " + line);
                     }
                 }
                 int exitCode = process.waitFor();
@@ -65,7 +70,7 @@ public class ImageGenerator {
                     tg.send(chatId, Messages.get(lang, "gen_error") + " (Code: " + exitCode + ")");
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                log.error("Unexpected error", e);
                 tg.send(chatId, "❌ Java Error: " + e.getMessage());
             } finally {
                 DownloadsCleaner.deleteQuietly(resultFile);

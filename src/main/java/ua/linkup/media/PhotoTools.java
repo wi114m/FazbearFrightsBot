@@ -1,5 +1,8 @@
 package ua.linkup.media;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.meta.api.methods.send.SendSticker;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
@@ -27,6 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * and stickers (rembg + ffmpeg -> 512px WebP). Buttons of disabled features are hidden.
  */
 public class PhotoTools {
+
+    private static final Logger log = LoggerFactory.getLogger(PhotoTools.class);
 
     private final Telegram tg;
     private final Tasks tasks;
@@ -119,7 +124,7 @@ public class PhotoTools {
                     tg.deleteQuietly(chatId, statusId);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                log.error("Unexpected error", e);
                 tg.send(chatId, Messages.format(lang, "ai_error", e.getMessage()));
                 tg.deleteQuietly(chatId, statusId);
             }
@@ -169,7 +174,7 @@ public class PhotoTools {
                     String line;
                     while ((line = reader.readLine()) != null) {
                         outputLog.append(line).append("\n");
-                        System.out.println("REMBG LOG: " + line);
+                        log.info("REMBG LOG: " + line);
                     }
                 }
                 int exitCode = process.waitFor();
@@ -191,7 +196,7 @@ public class PhotoTools {
                 }
             } catch (Exception e) {
                 processing.set(false);
-                e.printStackTrace();
+                log.error("Unexpected error", e);
                 tg.send(chatId, "❌ Java Error: " + e.getMessage());
                 tg.deleteQuietly(chatId, statusId);
             }
@@ -256,7 +261,7 @@ public class PhotoTools {
                     tg.deleteQuietly(chatId, statusId);
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                log.error("Unexpected error", e);
                 tg.send(chatId, "❌ Error: " + e.getMessage());
                 tg.deleteQuietly(chatId, statusId);
             } finally {

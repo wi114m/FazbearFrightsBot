@@ -1,5 +1,8 @@
 package ua.linkup.core;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.bots.TelegramLongPollingBot;
 import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
@@ -32,6 +35,8 @@ import java.util.concurrent.TimeUnit;
  * to the module that owns it. No feature logic lives here.
  */
 public class LinkUpBot extends TelegramLongPollingBot {
+
+    private static final Logger log = LoggerFactory.getLogger(LinkUpBot.class);
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(5);
     private final Telegram tg = new Telegram(this);
@@ -135,7 +140,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
                 tasks.heavy(provider.name(), chatId, lang, () -> downloads.downloadLink(provider, chatId, url, lang));
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             tg.send(chatId, Messages.get(lang, "tiktok_error"));
         }
     }
@@ -182,7 +187,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
         try {
             execute(new SetMyCommands(defaultCommands, new BotCommandScopeDefault(), null));
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         }
 
         List<BotCommand> adminCommands = new ArrayList<>(defaultCommands);
@@ -191,9 +196,9 @@ public class LinkUpBot extends TelegramLongPollingBot {
             try {
                 execute(new SetMyCommands(adminCommands, new BotCommandScopeChat(String.valueOf(adminId)), null));
             } catch (TelegramApiException e) {
-                e.printStackTrace();
+                log.error("Unexpected error", e);
             }
         }
-        if (Config.ADMIN_IDS.isEmpty()) System.err.println("ADMIN_IDS is empty: admin commands are disabled");
+        if (Config.ADMIN_IDS.isEmpty()) log.warn("ADMIN_IDS is empty: admin commands are disabled");
     }
 }

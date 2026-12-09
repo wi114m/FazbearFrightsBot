@@ -1,5 +1,8 @@
 package ua.linkup.core;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.bots.DefaultAbsSender;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.GetFile;
@@ -24,6 +27,8 @@ import java.util.UUID;
  * (message already deleted, text unchanged, ...).
  */
 public class Telegram {
+
+    private static final Logger log = LoggerFactory.getLogger(Telegram.class);
 
     /** Bot API upload limit for bots (without a Local Bot API Server). */
     public static final long UPLOAD_LIMIT = 50L * 1024 * 1024;
@@ -50,7 +55,7 @@ public class Telegram {
             String part = text.substring(i, Math.min(text.length(), i + MAX_TEXT));
             SendMessage.SendMessageBuilder builder = SendMessage.builder().chatId(String.valueOf(chatId)).text(part);
             if (parseMode != null) builder.parseMode(parseMode);
-            try { bot.execute(builder.build()); } catch (TelegramApiException e) { e.printStackTrace(); }
+            try { bot.execute(builder.build()); } catch (TelegramApiException e) { log.error("Unexpected error", e); }
         }
     }
 
@@ -59,7 +64,7 @@ public class Telegram {
         try {
             return bot.execute(SendMessage.builder().chatId(String.valueOf(chatId)).text(text).replyMarkup(markup).build());
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             return null;
         }
     }
@@ -69,7 +74,7 @@ public class Telegram {
         try {
             return bot.execute(SendMessage.builder().chatId(String.valueOf(chatId)).text(text).build()).getMessageId();
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             return null;
         }
     }
@@ -78,7 +83,7 @@ public class Telegram {
         try {
             bot.execute(SendMessage.builder().chatId(String.valueOf(chatId)).messageThreadId(threadId).text(text).build());
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         }
     }
 
@@ -102,7 +107,7 @@ public class Telegram {
 
     public void answerCallback(String callbackId, String text) {
         try { bot.execute(AnswerCallbackQuery.builder().callbackQueryId(callbackId).text(text).build()); }
-        catch (TelegramApiException e) { e.printStackTrace(); }
+        catch (TelegramApiException e) { log.error("Unexpected error", e); }
     }
 
     /**
@@ -127,7 +132,7 @@ public class Telegram {
                 return;
             }
         } catch (TelegramApiException e) {
-            System.err.println("Sending as media failed, retrying as document: " + e.getMessage());
+            log.warn("Sending as media failed, retrying as document: " + e.getMessage());
         }
         sendDocument(chatId, file, null, lang);
     }
@@ -138,7 +143,7 @@ public class Telegram {
             if (caption != null) b.caption(caption);
             bot.execute(b.build());
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             send(chatId, Messages.get(lang, "file_error"));
         }
     }
@@ -152,7 +157,7 @@ public class Telegram {
             File target = new File(dir, "input_" + UUID.randomUUID() + ".jpg");
             return bot.downloadFile(fileObj, target);
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             return null;
         }
     }

@@ -1,5 +1,8 @@
 package ua.linkup.core;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -23,6 +26,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Processes must be started through {@link #start(ProcessBuilder)} so a timeout can kill them.
  */
 public class Tasks {
+
+    private static final Logger log = LoggerFactory.getLogger(Tasks.class);
 
     /** Processes started by the heavy task running on the current thread. */
     private static final ThreadLocal<List<Process>> CURRENT_PROCESSES = new ThreadLocal<>();
@@ -69,7 +74,7 @@ public class Tasks {
             try {
                 work.run();
             } catch (Exception e) {
-                e.printStackTrace();
+                log.error("Unexpected error", e);
             }
         });
     }
@@ -106,7 +111,7 @@ public class Tasks {
         java.util.concurrent.atomic.AtomicBoolean timedOut = new java.util.concurrent.atomic.AtomicBoolean();
         ScheduledFuture<?> watchdog = scheduler.schedule(() -> {
             timedOut.set(true);
-            System.err.println("Task " + name + " timed out after " + Config.TASK_TIMEOUT_MINUTES + " min, killing it");
+            log.warn("Task " + name + " timed out after " + Config.TASK_TIMEOUT_MINUTES + " min, killing it");
             owned.forEach(p -> p.descendants().forEach(ProcessHandle::destroyForcibly));
             owned.forEach(Process::destroyForcibly);
             worker.interrupt();
@@ -114,7 +119,7 @@ public class Tasks {
         try {
             work.run();
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         } finally {
             watchdog.cancel(false);
             CURRENT_PROCESSES.remove();

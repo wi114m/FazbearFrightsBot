@@ -1,5 +1,8 @@
 package ua.linkup.core;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.File;
 import java.util.List;
 import java.util.Set;
@@ -7,6 +10,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Keeps DOWNLOADS_DIR from growing: delete-after-send helpers and an hourly sweep. */
 public class DownloadsCleaner {
+
+    private static final Logger log = LoggerFactory.getLogger(DownloadsCleaner.class);
 
     /** Files the cleaner never touches (archive for /start my_secret_archive). */
     public static final Set<String> PROTECTED = Set.of("Transator.zip");
@@ -40,11 +45,11 @@ public class DownloadsCleaner {
                 if (file.delete()) { removed++; freed += size; }
             }
             if (removed > 0) {
-                System.out.printf("Downloads sweep: removed %d file(s), freed %.1f MB%n", removed, freed / 1048576.0);
+                log.info("Downloads sweep: removed {} file(s), freed {} MB", removed, String.format("%.1f", freed / 1048576.0));
             }
         } catch (Exception e) {
             // must not throw: an exception would cancel the scheduleAtFixedRate task
-            System.err.println("Downloads sweep failed: " + e.getMessage());
+            log.warn("Downloads sweep failed: " + e.getMessage());
         }
     }
 
@@ -52,7 +57,7 @@ public class DownloadsCleaner {
     public static void deleteQuietly(File file) {
         if (file == null || PROTECTED.contains(file.getName())) return;
         if (file.exists() && !file.delete()) {
-            System.err.println("Could not delete " + file.getAbsolutePath() + ", the sweeper will retry");
+            log.warn("Could not delete " + file.getAbsolutePath() + ", the sweeper will retry");
         }
     }
 

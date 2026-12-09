@@ -1,5 +1,8 @@
 package ua.linkup.admin;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
@@ -12,6 +15,8 @@ import java.util.Collections;
 
 /** Commands only for ADMIN_IDS. /stop_mafia lives in MafiaGame because it needs the game state. */
 public class AdminCommands {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminCommands.class);
 
     /** Deep-link payload of the archive post; checked in /start. */
     public static final String ARCHIVE_PAYLOAD = "my_secret_archive";
@@ -58,7 +63,7 @@ public class AdminCommands {
                     .replyMarkup(markup)
                     .build());
         } catch (TelegramApiException e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         }
     }
 }

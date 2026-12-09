@@ -1,5 +1,8 @@
 package ua.linkup.download;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
@@ -20,6 +23,8 @@ import java.util.stream.Collectors;
 
 /** Music search by text: results menu with pages, song selection, mp3 download. */
 public class MusicHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(MusicHandler.class);
 
     private static final int PAGE_SIZE = 5;
 
@@ -79,7 +84,7 @@ public class MusicHandler {
                 .text(pageTitle(found, page, lang))
                 .replyMarkup(markup)
                 .build();
-        try { tg.bot().execute(message); } catch (TelegramApiException e) { e.printStackTrace(); }
+        try { tg.bot().execute(message); } catch (TelegramApiException e) { log.error("Unexpected error", e); }
     }
 
     private void showPage(CallbackQuery callback, int page, String lang) {
@@ -95,7 +100,7 @@ public class MusicHandler {
                     .text(pageTitle(found, page, lang))
                     .replyMarkup(markup)
                     .build());
-        } catch (TelegramApiException e) { e.printStackTrace(); }
+        } catch (TelegramApiException e) { log.error("Unexpected error", e); }
     }
 
     private void selectSong(CallbackQuery callback, String videoId, String lang) {

@@ -1,5 +1,8 @@
 package ua.linkup.download;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.Message;
@@ -19,6 +22,8 @@ import java.util.regex.Pattern;
 
 /** Runs yt-dlp downloads with a progress bar, sends the result and cleans up. */
 public class DownloadService {
+
+    private static final Logger log = LoggerFactory.getLogger(DownloadService.class);
 
     private static final Pattern PROGRESS = Pattern.compile("\\[download\\]\\s+([0-9]+\\.?[0-9]*)\\%");
 
@@ -40,7 +45,7 @@ public class DownloadService {
             Process process = Tasks.start(new ProcessBuilder(provider.command(safeUrl, outputFile)).redirectErrorStream(true));
             runWithProgress(chatId, process, lang, outputFile);
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             tg.send(chatId, Messages.get(lang, "tiktok_error"));
         }
     }
@@ -67,7 +72,7 @@ public class DownloadService {
             pb.redirectErrorStream(true);
             runWithProgress(chatId, Tasks.start(pb), lang, outputFile);
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
             tg.send(chatId, Messages.get(lang, "youtube_download_error"));
         }
     }
@@ -84,7 +89,7 @@ public class DownloadService {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    System.out.println("[YT-DLP LOG] " + line);
+                    log.debug("[yt-dlp] {}", line);
 
                     Matcher m = PROGRESS.matcher(line);
                     if (m.find()) {
@@ -108,7 +113,7 @@ public class DownloadService {
             }
 
             int exitCode = process.waitFor();
-            System.out.println("[YT-DLP LOG] Завершено с кодом: " + exitCode);
+            log.info("yt-dlp finished with exit code {}", exitCode);
 
             File result = exitCode == 0 ? findDownloadedFile(outputFile) : null;
             if (result != null) {
@@ -122,7 +127,7 @@ public class DownloadService {
 
             tg.deleteQuietly(chatId, sentMsg.getMessageId());
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Unexpected error", e);
         }
     }
 

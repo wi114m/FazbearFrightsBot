@@ -1,5 +1,8 @@
 package ua.linkup.media;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import ua.linkup.core.Config;
 import ua.linkup.core.Tasks;
 import javax.imageio.ImageIO;
@@ -11,6 +14,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class ImageUtils {
+
+    private static final Logger log = LoggerFactory.getLogger(ImageUtils.class);
 
     // Шлях до бінарника нейромережі з конфігу (REALESRGAN_PATH)
     private static final String REAL_ESRGAN_PATH = Config.REALESRGAN_PATH;
@@ -51,7 +56,7 @@ public class ImageUtils {
             try (var reader = new java.io.BufferedReader(new java.io.InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    System.out.println("[Real-ESRGAN] " + line);
+                    log.info("[Real-ESRGAN] " + line);
                 }
             }
 
