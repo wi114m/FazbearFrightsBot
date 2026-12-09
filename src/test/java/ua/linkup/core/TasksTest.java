@@ -3,8 +3,6 @@ package ua.linkup.core;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -15,15 +13,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** Runs with MAX_HEAVY_TASKS=2 and MAX_QUEUED_TASKS=2 (set for tests in pom.xml). */
 class TasksTest {
-
-    /** Records what would be sent to Telegram instead of sending it. */
-    static class FakeTelegram extends Telegram {
-        final List<String> sent = new CopyOnWriteArrayList<>();
-        FakeTelegram() { super(null); }
-        @Override public void send(long chatId, String text) { sent.add(text); }
-        @Override public Integer sendForId(long chatId, String text) { sent.add(text); return 1; }
-        @Override public void deleteQuietly(long chatId, Integer messageId) {}
-    }
 
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
     private final FakeTelegram tg = new FakeTelegram();
@@ -111,5 +100,28 @@ class TasksTest {
         tasks.heavy("late", 1, "en", finished::incrementAndGet);
         assertTrue(tg.sent.contains(Messages.get("en", "queue_full")), tg.sent.toString());
         assertEquals(1, finished.get());
+    }
+
+    @Test
+    void cancelQueuedTellsWaitingUsersAndLetsRunningFinish() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(2);
+        AtomicInteger ran = new AtomicInteger();
+        Runnable block = () -> {
+            started.countDown();
+            try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+            ran.incrementAndGet();
+        };
+        tasks.heavy("a", 1, "uk", block);
+        tasks.heavy("b", 1, "uk", block);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        tasks.heavy("c", 1, "uk", ran::incrementAndGet);
+
+        assertEquals(1, tasks.cancelQueued("power_cancelled"));
+        assertTrue(tg.sent.contains(Messages.get("uk", "power_cancelled")), tg.sent.toString());
+
+        release.countDown();
+        assertTrue(tasks.shutdown(5, TimeUnit.SECONDS));
+        assertEquals(2, ran.get(), "running tasks finish, the cancelled one never runs");
     }
 }

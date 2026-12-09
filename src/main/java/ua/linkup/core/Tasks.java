@@ -56,16 +56,39 @@ public class Tasks {
         Integer queueMsgId = ahead > 0 ? tg.sendForId(chatId, Messages.format(lang, "queue_position", ahead)) : null;
         waiting.incrementAndGet();
         try {
-            heavy.execute(() -> {
+            heavy.execute(new Queued(chatId, lang, queueMsgId, () -> {
                 waiting.decrementAndGet();
                 tg.deleteQuietly(chatId, queueMsgId);
                 runWithTimeout(name, chatId, lang, work);
-            });
+            }));
         } catch (RejectedExecutionException e) {
             waiting.decrementAndGet();
             tg.deleteQuietly(chatId, queueMsgId);
             tg.send(chatId, Messages.get(lang, "queue_full"));
         }
+    }
+
+    /** A heavy task still waiting in line: who to tell if it is cancelled. */
+    private record Queued(long chatId, String lang, Integer queueMsgId, Runnable body) implements Runnable {
+        @Override public void run() { body.run(); }
+    }
+
+    /**
+     * Drops every task still waiting in line (running ones finish) and tells each user
+     * with the given message key. Returns how many were cancelled.
+     */
+    public int cancelQueued(String messageKey) {
+        List<Runnable> dropped = new java.util.ArrayList<>();
+        heavy.getQueue().drainTo(dropped);
+        for (Runnable r : dropped) {
+            waiting.decrementAndGet();
+            if (r instanceof Queued q) {
+                tg.deleteQuietly(q.chatId(), q.queueMsgId());
+                tg.send(q.chatId(), Messages.get(q.lang(), messageKey));
+            }
+        }
+        if (!dropped.isEmpty()) log.info("Cancelled {} queued task(s)", dropped.size());
+        return dropped.size();
     }
 
     /** Runs short work (network lookups) off the update thread. */

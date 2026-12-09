@@ -22,10 +22,15 @@ import ua.linkup.download.YtDlpVideoProvider;
 import ua.linkup.games.mafia.MafiaGame;
 import ua.linkup.media.ImageGenerator;
 import ua.linkup.media.PhotoTools;
+import ua.linkup.power.PowerGate;
+import ua.linkup.power.PowerMonitor;
+import ua.linkup.power.PowerReader;
+import ua.linkup.power.PowerStats;
 import ua.linkup.security.InputValidator;
 import ua.linkup.storage.Database;
 import ua.linkup.storage.DownloadDao;
 import ua.linkup.storage.FileCacheDao;
+import ua.linkup.storage.PowerDao;
 import ua.linkup.storage.UserDao;
 
 import java.io.File;
@@ -51,6 +56,9 @@ public class LinkUpBot extends TelegramLongPollingBot {
 
     private final Database db;
     private final UserDao users;
+    private final PowerMonitor power;
+    private final PowerGate powerGate;
+    private final PowerStats powerStats;
 
     private final List<DownloadProvider> providers = YtDlpVideoProvider.defaults();
     private final DownloadService downloads;
@@ -66,10 +74,20 @@ public class LinkUpBot extends TelegramLongPollingBot {
         this.users = new UserDao(db);
         this.downloads = new DownloadService(tg, cleaner.dir(), new DownloadDao(db), new FileCacheDao(db));
         this.music = new MusicHandler(tg, downloads, tasks);
+
+        // Світло: стан живлення і "пульс"; до старту polling, щоб старі повідомлення вже знали про відключення
+        PowerDao powerDao = new PowerDao(db);
+        this.power = new PowerMonitor(new PowerReader(), powerDao);
+        this.powerGate = new PowerGate(tg, power, powerDao);
+        this.powerStats = new PowerStats(power, powerDao);
+        power.onPowerLost(() -> tasks.cancelQueued("power_cancelled"));
+        power.start(scheduler);
+
         // Прибиральник: перший прохід через хвилину після старту, далі щогодини
         scheduler.scheduleAtFixedRate(() -> {
             cleaner.sweep();
             subscription.purgeExpired();
+            powerGate.purge();
         }, 1, 60, TimeUnit.MINUTES);
     }
 
@@ -101,6 +119,9 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (user != null && !Boolean.TRUE.equals(user.getIsBot())) {
             users.touch(user.getId(), user.getUserName(), user.getFirstName(), Messages.langOf(user));
         }
+
+        // Немає світла або повідомлення застаріло (бот був недоступний): пояснюємо і не обробляємо
+        if (powerGate.intercept(update)) return;
 
         boolean isCheckButton = update.hasCallbackQuery()
                 && SubscriptionService.CHECK_CALLBACK.equals(update.getCallbackQuery().getData());
@@ -135,6 +156,10 @@ public class LinkUpBot extends TelegramLongPollingBot {
         // 1. Базові команди
         if (text.startsWith("/start")) {
             handleStart(text, chatId, lang);
+            return;
+        }
+        if (text.equals("/power") || text.startsWith("/power@")) {
+            tg.send(chatId, powerStats.report(lang));
             return;
         }
         if (admin.handle(text, chatId, threadId, isTopicMessage, userId)) return;
@@ -207,6 +232,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
      * and closes the database after.
      */
     public void shutdown(long waitSeconds) {
+        power.markCleanStop();
         try {
             int running = tasks.activeHeavy(), queued = tasks.queuedHeavy();
             if (running + queued > 0) log.info("Waiting up to {} s for {} running and {} queued task(s)", waitSeconds, running, queued);
@@ -221,6 +247,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
     public void registerCommands() {
         List<BotCommand> defaultCommands = new ArrayList<>();
         defaultCommands.add(new BotCommand("/start", "Start the bot"));
+        defaultCommands.add(new BotCommand("/power", "Є світло? Статистика відключень"));
         if (Config.FEATURE_IMAGINE) defaultCommands.add(new BotCommand("/imagine", "Start generate img"));
         try {
             execute(new SetMyCommands(defaultCommands, new BotCommandScopeDefault(), null));

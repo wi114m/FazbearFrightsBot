@@ -49,6 +49,16 @@ public final class Config {
     public static final String DB_PATH = get("DB_PATH", "data/bot.db");
     /** Leftover files in DOWNLOADS_DIR older than this are removed by the hourly sweeper. */
     public static final long DOWNLOADS_MAX_AGE_HOURS = number("DOWNLOADS_MAX_AGE_HOURS", 6);
+    // --- Power outages ---
+    /** auto = detect (Linux sysfs / Windows); mains or battery = pretend, for tests. */
+    public static final String POWER_OVERRIDE = get("POWER_OVERRIDE", "auto");
+    /** How often the power source is checked and the heartbeat written. */
+    public static final long POWER_CHECK_SECONDS = number("POWER_CHECK_SECONDS", 30);
+    /** A message older than this when it arrives was sent while the bot was unreachable. */
+    public static final long STALE_MESSAGE_SECONDS = number("STALE_MESSAGE_SECONDS", 120);
+    /** Time zone for the times shown to users (outage start/end). */
+    public static final String TIMEZONE = get("TIMEZONE", "Europe/Kyiv");
+
     // --- Heavy-task queue (yt-dlp, ffmpeg, rembg, Stable Diffusion) ---
     /** Heavy tasks running at once; 2 fits a 2-core / 4 GB server. */
     public static final long MAX_HEAVY_TASKS = number("MAX_HEAVY_TASKS", 2);

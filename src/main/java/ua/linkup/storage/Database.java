@@ -19,7 +19,7 @@ public class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Bump and add a step in {@link #migrate()} when the schema changes. */
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
 
     private final Connection connection;
 
@@ -81,6 +81,22 @@ public class Database implements AutoCloseable {
                                 kind        TEXT NOT NULL,
                                 created_at  INTEGER NOT NULL,
                                 hits        INTEGER NOT NULL DEFAULT 0
+                            )""");
+                }
+                if (version < 2) {
+                    // source: battery (seen on battery), downtime (bot was off, no clean stop), restart (clean stop)
+                    st.execute("""
+                            CREATE TABLE IF NOT EXISTS power_outages (
+                                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                                started_at  INTEGER NOT NULL,
+                                ended_at    INTEGER,
+                                source      TEXT NOT NULL
+                            )""");
+                    st.execute("CREATE INDEX IF NOT EXISTS power_outages_started ON power_outages(started_at)");
+                    st.execute("""
+                            CREATE TABLE IF NOT EXISTS bot_state (
+                                key         TEXT PRIMARY KEY,
+                                value       TEXT NOT NULL
                             )""");
                 }
                 if (version < SCHEMA_VERSION) {
