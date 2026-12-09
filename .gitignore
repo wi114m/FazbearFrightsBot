@@ -1,8 +1,45 @@
-.idea/
-*.iml
-src/
+# Secrets / local config
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/workspace.xml
+.idea/shelf/
+*.iws
+
+# Build output
+out/
+target/
+build/
+.gradle/
+*.class
+
+# Runtime data
+downloads/
+logs/
+*.db
+*.sqlite
+
+# Binaries and models (install them on the host, never commit)
+bin/
+models/
 *.exe
+*.dll
+*.so
+*.jar
 ffmpeg-*/
 yt-dlp-master/
-out/
-downloads/
+
+# Separate deploy repo lives in deploy/ with its own .git
+deploy/
+
+# Local test media
+/input*.jpg
+/test*.png
+/*.mp4
+
+# Python
+__pycache__/
+.venv/
+venv/
