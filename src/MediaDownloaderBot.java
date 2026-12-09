@@ -52,6 +52,8 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
     // Зберігає прив'язку: userId -> gameKey (до якої гри зараз прив'язаний гравець)
     private final Map<Long, String> playerActiveGames = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(5);
+    /** userId -> час (мс), до якого вважаємо користувача підписаним на канал. */
+    private final Map<Long, Long> subscriptionCache = new ConcurrentHashMap<>();
 
     private String getGameKey(long chatId, int threadId) {
         return chatId + "_" + threadId;
@@ -73,6 +75,9 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
      * недокачані .part, проміжні файли. Свіжі файли не чіпає, бо їх може саме обробляти задача.
      */
     private void sweepDownloads() {
+        // Заодно прибираємо прострочені записи кешу підписки, щоб мапа не росла
+        long now = System.currentTimeMillis();
+        subscriptionCache.values().removeIf(validUntil -> validUntil <= now);
         try {
             File[] files = downloadsDir.listFiles();
             if (files == null) return;
@@ -347,6 +352,13 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
 
     private boolean isUserSubscribed(long userId) {
         if (!Config.subscriptionCheckEnabled()) return true;
+        // Кешуємо лише "підписаний": після підписки кнопка перевірки спрацює одразу,
+        // а запит до Telegram не йде на кожне повідомлення
+        Long validUntil = subscriptionCache.get(userId);
+        if (validUntil != null) {
+            if (validUntil > System.currentTimeMillis()) return true;
+            subscriptionCache.remove(userId);
+        }
         try {
             GetChatMember getChatMember = new GetChatMember();
             getChatMember.setChatId(CHANNEL_ID);
@@ -356,7 +368,12 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
             String status = chatMember.getStatus();
 
             // Користувач підписаний, якщо він: власник, адмін або учасник
-            return status.equals("creator") || status.equals("administrator") || status.equals("member");
+            boolean subscribed = status.equals("creator") || status.equals("administrator") || status.equals("member");
+            if (subscribed) {
+                subscriptionCache.put(userId, System.currentTimeMillis()
+                        + TimeUnit.MINUTES.toMillis(Config.SUBSCRIPTION_CACHE_MINUTES));
+            }
+            return subscribed;
         } catch (TelegramApiException e) {
             System.err.println("Помилка перевірки підписки (перевір, чи бот адмін каналу): " + e.getMessage());
             // Якщо помилка (наприклад, канал не знайдено), краще повернути true, щоб не блокувати всіх, або false для суворості
