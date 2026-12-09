@@ -1,12 +1,14 @@
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+
 import java.io.*;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -15,11 +17,10 @@ public class DownloaderAPI {
 
     private static final Gson gson = new Gson();
     private static final HttpClient client = HttpClient.newHttpClient();
-    private static final File downloadsDir = new File("downloads");
+    private static final File downloadsDir = new File(Config.DOWNLOADS_DIR);
 
-    // Глобальні шляхи до yt-dlp та ffmpeg (можна змінювати через environment variables)
-    public static final String YT_DLP_PATH = "bin/yt-dlp";
-    public static final String FFMPEG_PATH = "bin/ffmpeg";
+    public static final String YT_DLP_PATH = Config.YT_DLP_PATH;
+    public static final String FFMPEG_PATH = Config.FFMPEG_PATH;
 
     static {
         if (!downloadsDir.exists()) downloadsDir.mkdirs();
@@ -50,72 +51,191 @@ public class DownloaderAPI {
         public String title;
         public String videoId;
         public String author;
+        public String thumbnail;
+        public String album;
 
-        public YouTubeSong(String title, String videoId, String author) {
+        public YouTubeSong(String title, String videoId, String author, String thumbnail, String album) {
             this.title = title;
             this.videoId = videoId;
             this.author = author;
+            this.thumbnail = thumbnail;
+            this.album = album;
         }
     }
 
     public static List<YouTubeSong> searchYouTube(String query) {
         List<YouTubeSong> results = new ArrayList<>();
+
+        // 0. ЗАХИСТ: Перевіряємо, чи є запит і ключ
+        if (query == null || query.trim().isEmpty()) return results;
+
+        String apiKey = Config.YOUTUBE_API_KEY;
+        if (apiKey.isEmpty()) {
+            System.err.println("YouTube search disabled: YOUTUBE_API_KEY is not set");
+            return results;
+        }
+        query = InputValidator.sanitizeSearch(query);
+        if (query == null) return results;
+
         try {
-            String apiUrl = "https://youtube.googleapis.com/youtube/v3/search?part=snippet&type=video&q=" +
-                    java.net.URLEncoder.encode(query, StandardCharsets.UTF_8) +
-                    "&maxResults=5&key=YOUR_GOOGLE_API_KEY";
+            // ЕТАП 1: Шукаємо відео (тільки ID)
+            String refinedQuery = query + " audio"; // Додаємо уточнення
+            String searchUrl = "https://youtube.googleapis.com/youtube/v3/search" +
+                    "?part=id" +
+                    "&type=video" +
+                    "&q=" + java.net.URLEncoder.encode(refinedQuery, StandardCharsets.UTF_8) +
+                    "&maxResults=15" +
+                    "&key=" + apiKey;
 
-            HttpRequest request = HttpRequest.newBuilder().uri(URI.create(apiUrl)).GET().build();
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            JsonObject json = gson.fromJson(response.body(), JsonObject.class);
+            HttpRequest searchRequest = HttpRequest.newBuilder().uri(URI.create(searchUrl)).GET().build();
+            HttpResponse<String> searchResponse = client.send(searchRequest, HttpResponse.BodyHandlers.ofString());
 
-            if (json.has("items")) {
-                var items = json.getAsJsonArray("items");
-                for (var itemEl : items) {
-                    JsonObject item = itemEl.getAsJsonObject();
-                    JsonObject idObj = item.has("id") ? item.getAsJsonObject("id") : null;
-                    JsonObject snipObj = item.has("snippet") ? item.getAsJsonObject("snippet") : null;
-                    if (idObj == null || snipObj == null) continue;
+            // --- ДІАГНОСТИКА ПОМИЛОК ---
+            if (searchResponse.statusCode() != 200) {
+                System.err.println("YouTube Search Error: " + searchResponse.statusCode());
+                System.err.println("Error Body: " + searchResponse.body()); // <-- ЦЕ ПОКАЖЕ ТОЧНУ ПРИЧИНУ
+                return results;
+            }
+            // ----------------------------
 
-                    JsonElement vidIdEl = idObj.has("videoId") ? idObj.get("videoId") : null;
-                    JsonElement titleEl = snipObj.has("title") ? snipObj.get("title") : null;
-                    JsonElement channelEl = snipObj.has("channelTitle") ? snipObj.get("channelTitle") : null;
-                    if (vidIdEl == null || titleEl == null) continue;
+            JsonObject searchJson = gson.fromJson(searchResponse.body(), JsonObject.class);
+            if (!searchJson.has("items")) return results;
 
-                    String author = channelEl != null ? channelEl.getAsString() : "Unknown";
-                    results.add(new YouTubeSong(titleEl.getAsString(), vidIdEl.getAsString(), author));
+            List<String> videoIds = new ArrayList<>();
+            for (JsonElement item : searchJson.getAsJsonArray("items")) {
+                JsonObject idObj = item.getAsJsonObject().getAsJsonObject("id");
+                if (idObj != null && idObj.has("videoId")) {
+                    videoIds.add(idObj.get("videoId").getAsString());
                 }
             }
+
+            if (videoIds.isEmpty()) return results;
+
+            // ЕТАП 2: Отримуємо деталі (Тривалість + Інфо)
+            String idsParam = String.join(",", videoIds);
+            String detailsUrl = "https://youtube.googleapis.com/youtube/v3/videos" +
+                    "?part=snippet,contentDetails" +
+                    "&id=" + idsParam +
+                    "&key=" + apiKey;
+
+            HttpRequest detailsRequest = HttpRequest.newBuilder().uri(URI.create(detailsUrl)).GET().build();
+            HttpResponse<String> detailsResponse = client.send(detailsRequest, HttpResponse.BodyHandlers.ofString());
+
+            if (detailsResponse.statusCode() != 200) {
+                System.err.println("YouTube Details Error: " + detailsResponse.statusCode());
+                return results;
+            }
+
+            JsonObject detailsJson = gson.fromJson(detailsResponse.body(), JsonObject.class);
+
+            if (detailsJson.has("items")) {
+                for (JsonElement itemEl : detailsJson.getAsJsonArray("items")) {
+                    JsonObject item = itemEl.getAsJsonObject();
+                    JsonObject snippet = item.getAsJsonObject("snippet");
+                    JsonObject contentDetails = item.getAsJsonObject("contentDetails");
+
+                    // ФІЛЬТР ШОРТСІВ ( < 60 секунд)
+                    if (contentDetails != null && contentDetails.has("duration")) {
+                        String isoDuration = contentDetails.get("duration").getAsString();
+                        try {
+                            Duration duration = Duration.parse(isoDuration);
+                            if (duration.getSeconds() < 60) continue; // Пропускаємо короткі
+                        } catch (Exception e) { continue; }
+                    }
+
+                    String videoId = item.get("id").getAsString();
+                    String titleRaw = snippet.get("title").getAsString();
+                    String author = snippet.get("channelTitle").getAsString();
+
+                    String title = titleRaw
+                            .replace("&quot;", "\"")
+                            .replace("&#39;", "'")
+                            .replace("&amp;", "&");
+
+                    String thumbnail = null;
+                    if (snippet.has("thumbnails")) {
+                        JsonObject thumbs = snippet.getAsJsonObject("thumbnails");
+                        if (thumbs.has("high")) thumbnail = thumbs.getAsJsonObject("high").get("url").getAsString();
+                        else if (thumbs.has("default")) thumbnail = thumbs.getAsJsonObject("default").get("url").getAsString();
+                    }
+
+                    results.add(new YouTubeSong(title, videoId, author, thumbnail, "Unknown"));
+                }
+            }
+
         } catch (Exception e) {
-            System.err.println("Failed YouTube search: " + e.getMessage());
+            e.printStackTrace();
         }
-        return results;
+
+        return results.size() > 10 ? results.subList(0, 10) : results;
     }
 
-    public static String downloadYouTubeAudio(YouTubeSong song) {
+    public static void downloadYouTubeSong(YouTubeSong song, File outputFile) throws Exception {
+        List<String> command = new ArrayList<>();
+        command.add(YT_DLP_PATH);
+        command.add("-x");
+        command.add("--audio-format"); command.add("mp3");
+        command.add("--embed-thumbnail");
+        command.add("--add-metadata");
+        command.add("--ffmpeg-location"); command.add(FFMPEG_PATH);
+        command.add("-o"); command.add(outputFile.getAbsolutePath());
+
+        if (song.thumbnail != null) {
+            command.add("--thumbnail"); command.add(song.thumbnail);
+        }
+        command.add("--metadata"); command.add("title=" + song.title);
+        command.add("--metadata"); command.add("artist=" + song.author);
+        command.add("--metadata"); command.add("album=" + (song.album != null ? song.album : "Unknown"));
+
+        command.add("--"); // everything after this is a URL, never an option
+        command.add("https://www.youtube.com/watch?v=" + song.videoId);
+
+        Process process = new ProcessBuilder(command).start();
+        process.waitFor();
+    }
+
+    // ---------------- Instagram ----------------
+    public static String downloadInstagram(String url) {
+        url = InputValidator.validateUrl(url);
+        if (url == null) return null;
         try {
-            String safeTitle = song.title.replaceAll("[\\\\/:*?\"<>|]", "");
-            String safeAuthor = song.author.replaceAll("[\\\\/:*?\"<>|]", "");
-            File outputFile = new File(downloadsDir, safeTitle + " - " + safeAuthor + "_" + UUID.randomUUID() + ".mp3");
+            String fileName = "instagram_" + UUID.randomUUID() + ".mp4";
+            List<String> command = new ArrayList<>();
+            command.add(YT_DLP_PATH);
 
-            ProcessBuilder pb = new ProcessBuilder(
-                    YT_DLP_PATH,
-                    "-x", "--audio-format", "mp3",
-                    "--embed-thumbnail",
-                    "--add-metadata",
-                    "--ffmpeg-location", FFMPEG_PATH,
-                    "-o", outputFile.getAbsolutePath(),
-                    "https://www.youtube.com/watch?v=" + song.videoId
-            );
+            // --- ДОДАНІ ПРАПОРЦІ ДЛЯ ОБХОДУ БЛОКУВАНЬ ---
+            command.add("--impersonate");
+            command.add("chrome");
+            command.add("--check-formats");
+            command.add("--rm-cache-dir");
+            command.add("--force-ipv4");
+            // --------------------------------------------
 
-            pb.inheritIO();
-            Process process = pb.start();
-            process.waitFor();
+            command.add("-o"); command.add(new File(downloadsDir, fileName).getAbsolutePath());
+            command.add("--ffmpeg-location"); command.add(FFMPEG_PATH);
+            command.add("--");
+            command.add(url);
 
-            return outputFile.exists() ? outputFile.getAbsolutePath() : null;
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
 
+            // Логування прогресу та помилок
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    System.out.println("[yt-dlp] " + line);
+                }
+            }
+
+            int exitCode = process.waitFor();
+            if (exitCode != 0) {
+                System.err.println("yt-dlp завершився з кодом: " + exitCode);
+                return null;
+            }
+
+            File downloaded = new File(downloadsDir, fileName);
+            return downloaded.exists() ? downloaded.getAbsolutePath() : null;
         } catch (Exception e) {
-            System.err.println("Failed to download YouTube audio: " + e.getMessage());
+            System.err.println("Failed to download Instagram media: " + e.getMessage());
             return null;
         }
     }

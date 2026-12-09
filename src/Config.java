@@ -1,0 +1,126 @@
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Bot configuration. Values come from process environment variables first,
+ * then from a .env file (path from ENV_FILE, default ./.env).
+ * Nothing secret is hardcoded here: see .env.example for every key.
+ */
+public final class Config {
+
+    private static final Map<String, String> fileValues = loadEnvFile();
+
+    // --- Telegram ---
+    public static final String BOT_TOKEN = required("BOT_TOKEN");
+    public static final String BOT_USERNAME = required("BOT_USERNAME");
+    public static final Set<Long> ADMIN_IDS = parseIds(get("ADMIN_IDS", ""));
+
+    // --- YouTube Data API v3 (music search); search is disabled when empty ---
+    public static final String YOUTUBE_API_KEY = get("YOUTUBE_API_KEY", "");
+
+    // --- Mandatory channel subscription ---
+    public static final boolean REQUIRE_SUBSCRIPTION = flag("REQUIRE_SUBSCRIPTION", true);
+    public static final String CHANNEL_ID = get("CHANNEL_ID", "");
+    public static final String CHANNEL_URL = get("CHANNEL_URL", "");
+
+    // --- External tools (plain names are resolved through PATH) ---
+    public static final String YT_DLP_PATH = get("YT_DLP_PATH", "yt-dlp");
+    public static final String FFMPEG_PATH = get("FFMPEG_PATH", "ffmpeg");
+    public static final String REMBG_PATH = get("REMBG_PATH", "rembg");
+    public static final String PYTHON_PATH = get("PYTHON_PATH", isWindows() ? "python" : "python3");
+    public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "gen.py");
+    public static final String REALESRGAN_PATH = get("REALESRGAN_PATH", "");
+    public static final String DOWNLOADS_DIR = get("DOWNLOADS_DIR", "downloads");
+
+    // --- Feature flags ---
+    /** Stable Diffusion is far too heavy for the home server: off unless enabled. */
+    public static final boolean FEATURE_IMAGINE = flag("FEATURE_IMAGINE", false);
+    /** Real-ESRGAN needs a working Vulkan driver: off unless enabled. */
+    public static final boolean FEATURE_UPSCALE = flag("FEATURE_UPSCALE", false);
+    public static final boolean FEATURE_REMOVE_BG = flag("FEATURE_REMOVE_BG", true);
+
+    private Config() {}
+
+    public static boolean isAdmin(long userId) {
+        return ADMIN_IDS.contains(userId);
+    }
+
+    public static boolean subscriptionCheckEnabled() {
+        return REQUIRE_SUBSCRIPTION && !CHANNEL_ID.isBlank();
+    }
+
+    public static String get(String key, String def) {
+        String v = System.getenv(key);
+        if (v == null || v.isBlank()) v = fileValues.get(key);
+        return (v == null || v.isBlank()) ? def : v.trim();
+    }
+
+    private static String required(String key) {
+        String v = get(key, null);
+        if (v == null) {
+            throw new IllegalStateException("Missing required setting " + key
+                    + ". Set it as an environment variable or in .env (see .env.example).");
+        }
+        return v;
+    }
+
+    private static boolean flag(String key, boolean def) {
+        String v = get(key, null);
+        if (v == null) return def;
+        return v.equalsIgnoreCase("true") || v.equals("1") || v.equalsIgnoreCase("yes") || v.equalsIgnoreCase("on");
+    }
+
+    private static Set<Long> parseIds(String csv) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (String part : csv.split("[,;\\s]+")) {
+            if (part.isBlank()) continue;
+            try {
+                ids.add(Long.parseLong(part.trim()));
+            } catch (NumberFormatException e) {
+                throw new IllegalStateException("ADMIN_IDS contains a non-numeric value: " + part);
+            }
+        }
+        return Collections.unmodifiableSet(ids);
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
+    }
+
+    /** Minimal .env parser: KEY=VALUE lines, # comments, optional quotes, optional "export ". */
+    private static Map<String, String> loadEnvFile() {
+        Map<String, String> values = new HashMap<>();
+        String envPath = System.getenv("ENV_FILE");
+        Path path = Paths.get(envPath != null && !envPath.isBlank() ? envPath : ".env");
+        if (!Files.isRegularFile(path)) return values;
+        try {
+            List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+            for (String raw : lines) {
+                String line = raw.strip();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                if (line.startsWith("export ")) line = line.substring(7).strip();
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String key = line.substring(0, eq).strip();
+                String value = line.substring(eq + 1).strip();
+                if (value.length() >= 2 && (value.startsWith("\"") && value.endsWith("\"")
+                        || value.startsWith("'") && value.endsWith("'"))) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                values.put(key, value);
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read " + path.toAbsolutePath() + ": " + e.getMessage(), e);
+        }
+        return values;
+    }
+}
