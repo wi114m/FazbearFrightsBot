@@ -1259,16 +1259,19 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
             command.add(DownloaderAPI.YT_DLP_PATH);
             command.add("-o");
             command.add(outputFile.getAbsolutePath());
-            if (!isTwitter) {
-                command.add("-x"); command.add("--audio-format"); command.add("mp3");
-                command.add("--embed-thumbnail"); command.add("--add-metadata");
-                command.add("--ffmpeg-location"); command.add(DownloaderAPI.FFMPEG_PATH);
-            }
+            // Відео (mp4 з H.264/AAC, щоб Telegram його програвав), а не лише аудіо.
+            // Раніше тут стояв -x mp3: файл ставав *.mp4.mp3 і бот його не знаходив.
+            command.add("-f"); command.add("b[vcodec^=h264]/b[vcodec^=avc]/bv*[vcodec^=avc]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b");
+            command.add("--merge-output-format"); command.add("mp4");
+            command.add("--ffmpeg-location"); command.add(DownloaderAPI.FFMPEG_PATH);
+            command.add("--no-playlist");
+            command.add("--no-update");
             String safeUrl = InputValidator.validateUrl(url);
             if (safeUrl == null) { sendLongMessage(chatId, msg(update, "tiktok_error")); return; }
             command.add("--"); // everything after this is a URL, never an option
             command.add(safeUrl);
-            Process process = new ProcessBuilder(command).start();
+            // stderr у той самий потік: інакше помилки yt-dlp не видно, а повний буфер може підвісити процес
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
             sendProgressMessage(chatId, process, update, outputFile);
         } catch (Exception e) {
             e.printStackTrace();
@@ -1353,8 +1356,9 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
             int exitCode = process.waitFor();
             System.out.println("[YT-DLP LOG] Завершено с кодом: " + exitCode);
 
-            if (exitCode == 0 && outputFile.exists()) {
-                sendFile(chatId, outputFile);
+            File result = exitCode == 0 ? findDownloadedFile(outputFile) : null;
+            if (result != null) {
+                sendFile(chatId, result);
             } else {
                 sendLongMessage(chatId, msg(update, "youtube_download_error"));
             }
@@ -1363,6 +1367,23 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    /**
+     * yt-dlp may change the extension (merge, audio extraction), e.g. x.mp4 -> x.mp4.mp3 or x.mkv.
+     * Returns the expected file, or the finished file with the same base name, or null.
+     */
+    private File findDownloadedFile(File expected) {
+        if (expected.exists()) return expected;
+        String name = expected.getName();
+        String base = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        File[] candidates = expected.getParentFile().listFiles((dir, n) -> n.startsWith(base)
+                && !n.endsWith(".part") && !n.endsWith(".ytdl") && !n.endsWith(".image")
+                && !n.endsWith(".webp") && !n.endsWith(".jpg") && !n.endsWith(".png"));
+        if (candidates == null || candidates.length == 0) return null;
+        File best = candidates[0];
+        for (File f : candidates) if (f.length() > best.length()) best = f;
+        return best;
     }
 
     private void sendFile(long chatId, File file) {
