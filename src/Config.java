@@ -40,6 +40,10 @@ public final class Config {
     public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "gen.py");
     public static final String REALESRGAN_PATH = get("REALESRGAN_PATH", "");
     public static final String DOWNLOADS_DIR = get("DOWNLOADS_DIR", "downloads");
+    /** Leftover files in DOWNLOADS_DIR older than this are removed by the hourly sweeper. */
+    public static final long DOWNLOADS_MAX_AGE_HOURS = number("DOWNLOADS_MAX_AGE_HOURS", 6);
+    /** How long a positive channel-subscription check is trusted before asking Telegram again. */
+    public static final long SUBSCRIPTION_CACHE_MINUTES = number("SUBSCRIPTION_CACHE_MINUTES", 10);
 
     // --- Feature flags ---
     /** Stable Diffusion is far too heavy for the home server: off unless enabled. */
@@ -77,6 +81,18 @@ public final class Config {
         String v = get(key, null);
         if (v == null) return def;
         return v.equalsIgnoreCase("true") || v.equals("1") || v.equalsIgnoreCase("yes") || v.equalsIgnoreCase("on");
+    }
+
+    private static long number(String key, long def) {
+        String v = get(key, null);
+        if (v == null) return def;
+        try {
+            long n = Long.parseLong(v);
+            if (n < 0) throw new NumberFormatException();
+            return n;
+        } catch (NumberFormatException e) {
+            throw new IllegalStateException(key + " must be a non-negative whole number, got: " + v);
+        }
     }
 
     private static Set<Long> parseIds(String csv) {

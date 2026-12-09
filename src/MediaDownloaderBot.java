@@ -58,29 +58,46 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
     public MediaDownloaderBot() {
         super();
         if (!downloadsDir.exists()) downloadsDir.mkdirs();
-        //initCleanupThread();
         initMessages();
+        // Прибиральник: перший прохід через хвилину після старту, далі щогодини
+        scheduler.scheduleAtFixedRate(this::sweepDownloads, 1, 60, TimeUnit.MINUTES);
     }
 
-    private void initCleanupThread() {
-        Thread cleanupThread = new Thread(() -> {
-            while (true) {
-                try {
-                    Thread.sleep(30_000);
-                    File[] files = downloadsDir.listFiles();
-                    if (files != null) {
-                        for (File file : files) if (!file.isDirectory()) file.delete();
-                        System.out.println("Downloads folder cleared ✅");
-                    }
-                } catch (InterruptedException e) {
-                    e.printStackTrace();
-                    Thread.currentThread().interrupt();
-                    break;
-                }
+    /** Файли в downloads/, які прибиральник ніколи не чіпає (архів для /start my_secret_archive). */
+    private static final Set<String> PROTECTED_DOWNLOADS = Set.of("Transator.zip");
+
+    /**
+     * Видаляє з downloads/ усе старше DOWNLOADS_MAX_AGE_HOURS: залишки після помилок,
+     * недокачані .part, проміжні файли. Свіжі файли не чіпає, бо їх може саме обробляти задача.
+     */
+    private void sweepDownloads() {
+        try {
+            File[] files = downloadsDir.listFiles();
+            if (files == null) return;
+            long cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(Config.DOWNLOADS_MAX_AGE_HOURS);
+            int removed = 0;
+            long freed = 0;
+            for (File file : files) {
+                if (!file.isFile() || PROTECTED_DOWNLOADS.contains(file.getName())) continue;
+                if (file.lastModified() >= cutoff) continue;
+                long size = file.length();
+                if (file.delete()) { removed++; freed += size; }
             }
-        });
-        cleanupThread.setDaemon(true);
-        cleanupThread.start();
+            if (removed > 0) {
+                System.out.printf("Downloads sweep: removed %d file(s), freed %.1f MB%n", removed, freed / 1048576.0);
+            }
+        } catch (Exception e) {
+            // Помилка прибиральника не повинна зупиняти наступні запуски scheduleAtFixedRate
+            System.err.println("Downloads sweep failed: " + e.getMessage());
+        }
+    }
+
+    /** Видаляє тимчасовий файл після відправки (ігноруючи захищені). */
+    private void deleteQuietly(File file) {
+        if (file == null || PROTECTED_DOWNLOADS.contains(file.getName())) return;
+        if (file.exists() && !file.delete()) {
+            System.err.println("Could not delete " + file.getAbsolutePath() + ", the sweeper will retry");
+        }
     }
 
     private void initMessages() {
@@ -1362,6 +1379,9 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
             } else {
                 sendLongMessage(chatId, msg(update, "youtube_download_error"));
             }
+            // Файл уже в Telegram (або завантаження не вдалось): прибираємо його і проміжні файли
+            deleteQuietly(result);
+            deleteDownloadLeftovers(outputFile);
 
             execute(new org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage(String.valueOf(chatId), sentMsg.getMessageId()));
         } catch (Exception e) {
@@ -1384,6 +1404,17 @@ public class MediaDownloaderBot extends TelegramLongPollingBot {
         File best = candidates[0];
         for (File f : candidates) if (f.length() > best.length()) best = f;
         return best;
+    }
+
+    /** Removes the expected output and yt-dlp side files (thumbnail, .part) for this download. */
+    private void deleteDownloadLeftovers(File expected) {
+        deleteQuietly(expected);
+        String name = expected.getName();
+        String base = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        for (String suffix : List.of(".part", ".ytdl", ".webp", ".jpg", ".png", ".image", ".webm", ".m4a")) {
+            deleteQuietly(new File(expected.getParentFile(), name + suffix));
+            deleteQuietly(new File(expected.getParentFile(), base + suffix));
+        }
     }
 
     private void sendFile(long chatId, File file) {
