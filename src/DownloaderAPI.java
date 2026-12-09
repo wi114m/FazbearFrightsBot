@@ -63,19 +63,76 @@ public class DownloaderAPI {
         }
     }
 
+    private static final int SEARCH_LIMIT = 10;
+    private static final int SEARCH_TIMEOUT_SECONDS = 30;
+    private static final java.util.regex.Pattern VIDEO_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{11}");
+
+    /**
+     * Music search. yt-dlp first: no API key and no daily quota (the Data API allows only
+     * ~100 searches a day per key). Falls back to the Data API if yt-dlp finds nothing or fails.
+     */
     public static List<YouTubeSong> searchYouTube(String query) {
-        List<YouTubeSong> results = new ArrayList<>();
-
-        // 0. ЗАХИСТ: Перевіряємо, чи є запит і ключ
-        if (query == null || query.trim().isEmpty()) return results;
-
-        String apiKey = Config.YOUTUBE_API_KEY;
-        if (apiKey.isEmpty()) {
-            System.err.println("YouTube search disabled: YOUTUBE_API_KEY is not set");
-            return results;
-        }
         query = InputValidator.sanitizeSearch(query);
-        if (query == null) return results;
+        if (query == null) return new ArrayList<>();
+
+        List<YouTubeSong> results = searchWithYtDlp(query);
+        if (!results.isEmpty()) return results;
+
+        if (Config.YOUTUBE_API_KEY.isEmpty()) return results;
+        System.err.println("yt-dlp search returned nothing, falling back to YouTube Data API");
+        return searchWithApi(query);
+    }
+
+    private static List<YouTubeSong> searchWithYtDlp(String query) {
+        List<YouTubeSong> results = new ArrayList<>();
+        Process process = null;
+        try {
+            // Беремо із запасом: короткі відео (<60 с) відсіюємо так само, як в API-пошуку
+            List<String> command = List.of(
+                    YT_DLP_PATH, "--no-update", "--flat-playlist", "--no-warnings", "-j",
+                    "--", "ytsearch15:" + query + " audio");
+            process = new ProcessBuilder(command)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start();
+            Process p = process;
+            java.util.concurrent.CompletableFuture
+                    .delayedExecutor(SEARCH_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                    .execute(() -> { if (p.isAlive()) p.destroyForcibly(); });
+
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null && results.size() < SEARCH_LIMIT) {
+                    if (!line.startsWith("{")) continue;
+                    JsonObject item = gson.fromJson(line, JsonObject.class);
+                    String videoId = str(item, "id");
+                    if (videoId == null || !VIDEO_ID.matcher(videoId).matches()) continue;
+                    if (item.has("duration") && !item.get("duration").isJsonNull()
+                            && item.get("duration").getAsDouble() < 60) continue; // шортси
+                    String title = str(item, "title");
+                    if (title == null) continue;
+                    String author = str(item, "channel");
+                    if (author == null) author = str(item, "uploader");
+                    if (author == null) author = "Unknown";
+                    String thumbnail = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+                    results.add(new YouTubeSong(title, videoId, author, thumbnail, "Unknown"));
+                }
+            }
+            if (process.isAlive()) process.destroy();
+        } catch (Exception e) {
+            System.err.println("yt-dlp search failed: " + e.getMessage());
+            if (process != null) process.destroyForcibly();
+        }
+        return results;
+    }
+
+    private static String str(JsonObject obj, String key) {
+        return obj.has(key) && !obj.get(key).isJsonNull() ? obj.get(key).getAsString() : null;
+    }
+
+    private static List<YouTubeSong> searchWithApi(String query) {
+        List<YouTubeSong> results = new ArrayList<>();
+        String apiKey = Config.YOUTUBE_API_KEY;
 
         try {
             // ЕТАП 1: Шукаємо відео (тільки ID)
