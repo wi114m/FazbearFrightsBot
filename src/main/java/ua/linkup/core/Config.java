@@ -84,6 +84,8 @@ public final class Config {
     /** Real-ESRGAN needs a working Vulkan driver: off unless enabled. */
     public static final boolean FEATURE_UPSCALE = flag("FEATURE_UPSCALE", false);
     public static final boolean FEATURE_REMOVE_BG = flag("FEATURE_REMOVE_BG", true);
+    /** Video → GIF / video note / compress / mp3, voice → mp3 (ffmpeg, private chats only). */
+    public static final boolean FEATURE_CONVERTERS = flag("FEATURE_CONVERTERS", true);
 
     private Config() {}
 

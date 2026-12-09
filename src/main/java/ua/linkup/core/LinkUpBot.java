@@ -21,6 +21,7 @@ import ua.linkup.download.LinkHandler;
 import ua.linkup.download.MusicHandler;
 import ua.linkup.download.YtDlpVideoProvider;
 import ua.linkup.games.mafia.MafiaGame;
+import ua.linkup.media.Converter;
 import ua.linkup.media.ImageGenerator;
 import ua.linkup.media.PhotoTools;
 import ua.linkup.power.PowerGate;
@@ -65,6 +66,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
     private final DownloadService downloads;
     private final MusicHandler music;
     private final LinkHandler links;
+    private final Converter converter;
     private final PhotoTools photos = new PhotoTools(tg, tasks, cleaner.dir());
     private final ImageGenerator imageGenerator = new ImageGenerator(tg, tasks, cleaner.dir());
     private final MafiaGame mafia = new MafiaGame(tg, subscription, scheduler);
@@ -77,6 +79,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
         this.downloads = new DownloadService(tg, cleaner.dir(), new DownloadDao(db), new FileCacheDao(db));
         this.music = new MusicHandler(tg, downloads, tasks);
         this.links = new LinkHandler(tg, tasks, downloads, providers);
+        this.converter = new Converter(tg, tasks, cleaner.dir(), new FileCacheDao(db));
 
         // Світло: стан живлення і "пульс"; до старту polling, щоб старі повідомлення вже знали про відключення
         PowerDao powerDao = new PowerDao(db);
@@ -145,6 +148,8 @@ public class LinkUpBot extends TelegramLongPollingBot {
                 photos.showMenu(message.getChatId(), message.getPhoto(), lang);
             } else if (message.hasText()) {
                 handleText(message);
+            } else {
+                converter.offer(message, Messages.langOf(message.getFrom()));
             }
         } else if (update.hasCallbackQuery()) {
             handleCallback(update.getCallbackQuery());
@@ -213,7 +218,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
 
         // Кнопки, що запускають важку роботу, рахуються в той самий ліміт, що й повідомлення
         String data = callback.getData() == null ? "" : callback.getData();
-        if ((data.startsWith("SONG_") || data.startsWith("AUDIO_") || data.startsWith("IMG_"))
+        if ((data.startsWith("SONG_") || data.startsWith("AUDIO_") || data.startsWith("IMG_") || data.startsWith("CONV_"))
                 && rateLimited(callback.getFrom().getId(), chatId, lang, callback.getId())) return;
 
         if (SubscriptionService.CHECK_CALLBACK.equals(callback.getData())) {
@@ -229,6 +234,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (photos.handleCallback(callback, lang)) return;
         if (music.handleCallback(callback, lang)) return;
         if (links.handleCallback(callback, lang)) return;
+        if (converter.handleCallback(callback, lang)) return;
         mafia.handleCallback(callback);
     }
 

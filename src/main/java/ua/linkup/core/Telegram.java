@@ -6,10 +6,12 @@ import org.slf4j.LoggerFactory;
 import org.telegram.telegrambots.bots.DefaultAbsSender;
 import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.GetFile;
+import org.telegram.telegrambots.meta.api.methods.send.SendAnimation;
 import org.telegram.telegrambots.meta.api.methods.send.SendAudio;
 import org.telegram.telegrambots.meta.api.methods.send.SendDocument;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
+import org.telegram.telegrambots.meta.api.methods.send.SendVideoNote;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
@@ -161,6 +163,8 @@ public class Telegram {
                 case "video" -> bot.execute(SendVideo.builder().chatId(chat).video(input)
                         .supportsStreaming(true).replyMarkup(markup).build());
                 case "audio" -> bot.execute(SendAudio.builder().chatId(chat).audio(input).replyMarkup(markup).build());
+                case "animation" -> bot.execute(SendAnimation.builder().chatId(chat).animation(input).replyMarkup(markup).build());
+                case "video_note" -> bot.execute(SendVideoNote.builder().chatId(chat).videoNote(input).replyMarkup(markup).build());
                 default -> bot.execute(SendDocument.builder().chatId(chat).document(input).replyMarkup(markup).build());
             }
             return true;
@@ -185,14 +189,41 @@ public class Telegram {
 
     /** Downloads a photo sent to the bot into dir; returns the file or null. */
     public File downloadPhoto(String fileId, File dir) {
+        return downloadFile(fileId, new File(dir, "input_" + UUID.randomUUID() + ".jpg"));
+    }
+
+    /** Downloads any file sent to the bot (Bot API: up to 20 MB) into target; returns it or null. */
+    public File downloadFile(String fileId, File target) {
         try {
             GetFile getFile = new GetFile();
             getFile.setFileId(fileId);
             org.telegram.telegrambots.meta.api.objects.File fileObj = bot.execute(getFile);
-            File target = new File(dir, "input_" + UUID.randomUUID() + ".jpg");
             return bot.downloadFile(fileObj, target);
         } catch (TelegramApiException e) {
-            log.error("Unexpected error", e);
+            log.error("Downloading a file from Telegram failed", e);
+            return null;
+        }
+    }
+
+    /** Sends a silent mp4 as an animation (Telegram's GIF). */
+    public SentFile sendAnimation(long chatId, File file) {
+        try {
+            Message m = bot.execute(SendAnimation.builder().chatId(String.valueOf(chatId)).animation(new InputFile(file)).build());
+            return m != null && m.hasAnimation() ? new SentFile(m.getAnimation().getFileId(), "animation") : null;
+        } catch (TelegramApiException e) {
+            log.error("Sending animation failed", e);
+            return null;
+        }
+    }
+
+    /** Sends a square mp4 as a video note (кружечок). */
+    public SentFile sendVideoNote(long chatId, File file, int length) {
+        try {
+            Message m = bot.execute(SendVideoNote.builder().chatId(String.valueOf(chatId)).videoNote(new InputFile(file))
+                    .length(length).build());
+            return m != null && m.hasVideoNote() ? new SentFile(m.getVideoNote().getFileId(), "video_note") : null;
+        } catch (TelegramApiException e) {
+            log.error("Sending video note failed", e);
             return null;
         }
     }
