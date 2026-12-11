@@ -166,6 +166,22 @@ EOF
     echo "Applies after a reboot"
 fi
 
+# --- let the bot power the server off on low battery (POWER_SHUTDOWN_PERCENT) ---
+step "Allowing $APP_USER to power off the server on low battery"
+install -d /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/50-linkup-poweroff.rules <<RULES
+// Written by linkup install.sh: the bot shuts the laptop down cleanly before the battery dies
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.login1.power-off" ||
+         action.id == "org.freedesktop.login1.power-off-multiple-sessions" ||
+         action.id == "org.freedesktop.login1.power-off-ignore-inhibit") &&
+        subject.user == "$APP_USER") {
+        return polkit.Result.YES;
+    }
+});
+RULES
+chmod 644 /etc/polkit-1/rules.d/50-linkup-poweroff.rules
+
 # --- service ---
 step "systemd service $SERVICE"
 install -o root -g root -m 644 "$UNIT_FILE" "/etc/systemd/system/$SERVICE.service"

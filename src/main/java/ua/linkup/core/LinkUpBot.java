@@ -14,6 +14,7 @@ import org.telegram.telegrambots.meta.api.objects.commands.BotCommand;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeChat;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeDefault;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import ua.linkup.admin.AdminCommands;
 import ua.linkup.admin.Broadcast;
 import ua.linkup.admin.ServerStatus;
@@ -28,10 +29,13 @@ import ua.linkup.games.mafia.MafiaGame;
 import ua.linkup.media.Converter;
 import ua.linkup.media.ImageGenerator;
 import ua.linkup.media.PhotoTools;
+import ua.linkup.power.PowerAlerts;
 import ua.linkup.power.PowerGate;
 import ua.linkup.power.PowerMonitor;
 import ua.linkup.power.PowerReader;
 import ua.linkup.power.PowerStats;
+import ua.linkup.power.SafeShutdown;
+import ua.linkup.storage.OutboxDao;
 import ua.linkup.storage.Database;
 import ua.linkup.storage.DownloadDao;
 import ua.linkup.storage.FileCacheDao;
@@ -92,7 +96,13 @@ public class LinkUpBot extends TelegramLongPollingBot {
         this.powerGate = new PowerGate(tg, power, powerDao);
         this.powerStats = new PowerStats(power, powerDao);
         power.onPowerLost(() -> tasks.cancelQueued("power_cancelled"));
+        // Admin alerts wait in the database until there is internet
+        Outbox outbox = new Outbox(new OutboxDao(db), (chatId, text) ->
+                execute(SendMessage.builder().chatId(String.valueOf(chatId)).text(text).build()), tasks::light);
+        if (Config.POWER_ALERTS && !Config.ADMIN_IDS.isEmpty()) power.addListener(new PowerAlerts(outbox, Config.ADMIN_IDS));
+        power.addListener(new SafeShutdown(power));
         power.start(scheduler);
+        outbox.start(scheduler);
 
         // Адмінка і щоденне оновлення yt-dlp
         DownloadDao downloadDao = new DownloadDao(db);

@@ -72,6 +72,14 @@ public final class Config {
     public static final long STALE_MESSAGE_SECONDS = number("STALE_MESSAGE_SECONDS", 120);
     /** Time zone for the times shown to users (outage start/end). */
     public static final String TIMEZONE = get("TIMEZONE", "Europe/Kyiv");
+    /** Tell ADMIN_IDS when the power goes out or comes back, at low battery and when the bot is back online. */
+    public static final boolean POWER_ALERTS = flag("POWER_ALERTS", true);
+    /** Battery levels (percent) that trigger a warning to admins while on battery. */
+    public static final String POWER_WARN_PERCENT = get("POWER_WARN_PERCENT", "50,25,15");
+    /** On battery at or below this level the server is powered off cleanly; 0 = never. */
+    public static final long POWER_SHUTDOWN_PERCENT = number("POWER_SHUTDOWN_PERCENT", isWindows() ? 0 : 7);
+    /** How the server is powered off (needs the polkit rule that install.sh adds). */
+    public static final String POWER_SHUTDOWN_COMMAND = get("POWER_SHUTDOWN_COMMAND", "systemctl poweroff");
 
     // --- Heavy-task queue (yt-dlp, ffmpeg, rembg, Stable Diffusion) ---
     /** Heavy tasks running at once; 2 fits a 2-core / 4 GB server. */

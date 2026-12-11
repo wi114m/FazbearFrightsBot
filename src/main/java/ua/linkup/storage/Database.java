@@ -19,7 +19,7 @@ public class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Bump and add a step in {@link #migrate()} when the schema changes. */
-    private static final int SCHEMA_VERSION = 3;
+    private static final int SCHEMA_VERSION = 4;
 
     private final Connection connection;
 
@@ -102,6 +102,17 @@ public class Database implements AutoCloseable {
                 if (version < 3) {
                     // 1 = the user blocked the bot (403 on a broadcast); cleared when they write again
                     st.execute("ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0");
+                }
+                if (version < 4) {
+                    // Messages to admins waiting for the internet (power alerts survive outages)
+                    st.execute("""
+                            CREATE TABLE IF NOT EXISTS outbox (
+                                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                                chat_id     INTEGER NOT NULL,
+                                text        TEXT NOT NULL,
+                                created_at  INTEGER NOT NULL,
+                                attempts    INTEGER NOT NULL DEFAULT 0
+                            )""");
                 }
                 if (version < SCHEMA_VERSION) {
                     st.execute("PRAGMA user_version = " + SCHEMA_VERSION);
