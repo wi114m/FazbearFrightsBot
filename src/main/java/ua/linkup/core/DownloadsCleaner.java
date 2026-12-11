@@ -40,7 +40,7 @@ public class DownloadsCleaner {
             long freed = 0;
             for (File file : files) {
                 if (PROTECTED.contains(file.getName()) || file.lastModified() >= cutoff) continue;
-                if (file.isDirectory() && (file.getName().startsWith("audio_") || file.getName().startsWith("conv_"))) {
+                if (file.isDirectory() && (file.getName().startsWith("audio_") || file.getName().startsWith("video_") || file.getName().startsWith("conv_"))) {
                     // per-download folder left by a crash: its files first, then the folder
                     File[] inner = file.listFiles();
                     if (inner != null) for (File f : inner) { long size = f.length(); if (f.delete()) { removed++; freed += size; } }

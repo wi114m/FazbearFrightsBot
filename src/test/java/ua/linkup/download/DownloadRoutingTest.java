@@ -39,7 +39,7 @@ class DownloadRoutingTest {
 
     @Test
     void commandEndsWithSeparatorThenUrl() {
-        List<String> cmd = new YtDlpVideoProvider("t", "tiktok.com").command("https://tiktok.com/x", new File("out.mp4"));
+        List<String> cmd = new YtDlpVideoProvider("t", "tiktok.com").command("https://tiktok.com/x", new File("work"), null);
         assertEquals("--", cmd.get(cmd.size() - 2));
         assertEquals("https://tiktok.com/x", cmd.get(cmd.size() - 1));
         assertFalse(cmd.contains("-x"), "links download as video, not mp3");

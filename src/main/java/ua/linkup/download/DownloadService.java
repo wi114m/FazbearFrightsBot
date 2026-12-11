@@ -51,6 +51,14 @@ public class DownloadService {
 
     public static String videoKey(String url) { return "video:" + Links.normalize(url); }
 
+    /** Each quality is cached apart; null = the default quality. */
+    public static String videoKey(String url, Integer maxHeight) {
+        return maxHeight == null ? videoKey(url) : "video:" + maxHeight + "p:" + Links.normalize(url);
+    }
+
+    /** Height a too-big video is tried again at. */
+    static final int FALLBACK_HEIGHT = 480;
+
     public static String audioKey(String url) {
         String yt = Links.youtubeId(url);
         return yt != null ? songKey(yt) : "audio:" + Links.normalize(url);
@@ -76,14 +84,33 @@ public class DownloadService {
         return false;
     }
 
-    /** Downloads a video link with the given provider. markup goes under the video. Blocking. */
+    /** Downloads a video link in the default quality. markup goes under the video. Blocking. */
     public void downloadVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
                               InlineKeyboardMarkup markup) {
+        downloadVideo(provider, userId, chatId, url, lang, markup, null);
+    }
+
+    /**
+     * Downloads a video link no higher than maxHeight (null = best that fits into 50 MB).
+     * If the default quality is too big, tries again at 480p. Several videos of one post come as an album.
+     */
+    public void downloadVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
+                              InlineKeyboardMarkup markup, Integer maxHeight) {
         String safeUrl = InputValidator.validateUrl(url);
         if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
-        File output = new File(downloadsDir, "download_" + UUID.randomUUID() + ".mp4");
-        run(new Job(userId, chatId, lang, provider.name(), safeUrl, videoKey(safeUrl), markup, output, null),
-                provider.command(safeUrl, output));
+        boolean tooBig = runVideo(provider, userId, chatId, safeUrl, lang, markup, maxHeight, maxHeight == null);
+        if (tooBig) {
+            tg.send(chatId, Messages.format(lang, "video_retry_smaller", FALLBACK_HEIGHT));
+            runVideo(provider, userId, chatId, safeUrl, lang, markup, FALLBACK_HEIGHT, false);
+        }
+    }
+
+    private boolean runVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
+                             InlineKeyboardMarkup markup, Integer maxHeight, boolean quietIfTooBig) {
+        File workDir = new File(downloadsDir, "video_" + UUID.randomUUID());
+        workDir.mkdirs();
+        return run(new Job(userId, chatId, lang, provider.name(), url, videoKey(url, maxHeight), markup, workDir,
+                false, quietIfTooBig), provider.command(url, workDir, maxHeight));
     }
 
     /** Downloads the sound of any supported link as mp3 (cover and tags included). Blocking. */
@@ -93,7 +120,7 @@ public class DownloadService {
         // A folder per download: yt-dlp names the file after the track, and nothing else lands there
         File workDir = new File(downloadsDir, "audio_" + UUID.randomUUID());
         workDir.mkdirs();
-        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl), null, null, workDir),
+        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl), null, workDir, true, false),
                 audioCommand(safeUrl, workDir));
     }
 
@@ -121,18 +148,18 @@ public class DownloadService {
     }
 
     /**
-     * One download. output is the expected video file; for audio, workDir holds the result.
-     * cacheKey names the result in file_cache.
+     * One download into its own workDir. cacheKey names the result in file_cache.
+     * quietIfTooBig: the caller retries in a lower quality, so "too big" is not told to the user.
      */
     private record Job(long userId, long chatId, String lang, String source, String url, String cacheKey,
-                       InlineKeyboardMarkup markup, File output, File workDir) {}
+                       InlineKeyboardMarkup markup, File workDir, boolean audio, boolean quietIfTooBig) {}
 
-    private void run(Job job, List<String> command) {
+    /** Returns true if nothing was sent because the file was too big and quietIfTooBig is set. */
+    private boolean run(Job job, List<String> command) {
         long chatId = job.chatId();
         String lang = job.lang();
         long startedAt = System.currentTimeMillis();
         Integer progressId = null;
-        File result = null;
         try {
             // stderr у той самий потік: інакше помилки yt-dlp не видно, а повний буфер може підвісити процес
             Process process = Tasks.start(new ProcessBuilder(command).redirectErrorStream(true));
@@ -176,17 +203,22 @@ public class DownloadService {
             int exitCode = process.waitFor();
             log.info("yt-dlp ({}) finished with exit code {}", job.source(), exitCode);
 
-            if (exitCode == 0) {
-                result = job.workDir() != null ? largestFile(job.workDir()) : findDownloadedFile(job.output());
-            }
-            Long bytes = result != null ? result.length() : null;
-            Telegram.SentFile sent = result != null ? tg.sendFile(chatId, result, lang, job.markup()) : null;
+            // A carousel may be partly downloaded (one item too big): send what is there
+            List<File> results = job.audio()
+                    ? (exitCode == 0 && largestFile(job.workDir()) != null ? List.of(largestFile(job.workDir())) : List.of())
+                    : mediaFiles(job.workDir());
+            File result = results.isEmpty() ? null : results.get(0);
+            Long bytes = results.isEmpty() ? null : results.stream().mapToLong(File::length).sum();
+            Telegram.SentFile sent = results.isEmpty() ? null
+                    : results.size() == 1 ? tg.sendFile(chatId, result, lang, job.markup())
+                    : tg.sendAlbum(chatId, results, lang);
             if (history != null) {
                 history.record(job.userId(), chatId, job.source(), job.url(), sent != null, bytes,
                         System.currentTimeMillis() - startedAt);
             }
             if (sent != null && fileCache != null) fileCache.put(job.cacheKey(), sent.fileId(), sent.kind());
             if (result == null) {
+                if (tooBig && job.quietIfTooBig()) return true;
                 if (tooBig) tg.send(chatId, Messages.get(lang, "file_too_big"));
                 else if (filtered) tg.send(chatId, Messages.format(lang, "too_long", Config.MAX_AUDIO_MINUTES));
                 else tg.send(chatId, Messages.get(lang, "youtube_download_error"));
@@ -195,15 +227,21 @@ public class DownloadService {
             log.error("Download failed ({})", job.source(), e);
             tg.send(chatId, Messages.get(lang, "youtube_download_error"));
         } finally {
-            // Файл уже в Telegram (або завантаження не вдалось): прибираємо його і проміжні файли
-            if (job.workDir() != null) {
-                deleteDir(job.workDir());
-            } else {
-                DownloadsCleaner.deleteQuietly(result);
-                DownloadsCleaner.deleteDownloadLeftovers(job.output());
-            }
+            // Файли вже в Telegram (або завантаження не вдалось): прибираємо всю папку
+            deleteDir(job.workDir());
             tg.deleteQuietly(chatId, progressId);
         }
+        return false;
+    }
+
+    /** Finished videos and pictures in a download folder, in download order. */
+    static List<File> mediaFiles(File dir) {
+        File[] files = dir.listFiles(f -> f.isFile() && f.length() > 0
+                && f.getName().toLowerCase(java.util.Locale.ROOT).matches(".*\\.(mp4|mov|webm|mkv|jpe?g|png|webp)")
+                && !f.getName().contains(".temp.") && !f.getName().contains(".part"));
+        if (files == null) return List.of();
+        java.util.Arrays.sort(files, java.util.Comparator.comparing(File::getName));
+        return List.of(files);
     }
 
     /** The finished file in a download folder (largest, skipping yt-dlp temp files), or null. */

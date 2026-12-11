@@ -242,7 +242,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
 
         // Кнопки, що запускають важку роботу, рахуються в той самий ліміт, що й повідомлення
         String data = callback.getData() == null ? "" : callback.getData();
-        if ((data.startsWith("SONG_") || data.startsWith("AUDIO_") || data.startsWith("IMG_") || data.startsWith("CONV_"))
+        if ((data.startsWith("SONG_") || data.startsWith("AUDIO_") || data.startsWith("VQ_") || data.startsWith("IMG_") || data.startsWith("CONV_"))
                 && rateLimited(callback.getFrom().getId(), chatId, lang, callback.getId())) return;
 
         if (SubscriptionService.CHECK_CALLBACK.equals(callback.getData())) {

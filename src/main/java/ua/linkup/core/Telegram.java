@@ -14,12 +14,19 @@ import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
 import org.telegram.telegrambots.meta.api.methods.send.SendVideoNote;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
+import org.telegram.telegrambots.meta.api.methods.send.SendMediaGroup;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
+import org.telegram.telegrambots.meta.api.objects.media.InputMedia;
+import org.telegram.telegrambots.meta.api.objects.media.InputMediaPhoto;
+import org.telegram.telegrambots.meta.api.objects.media.InputMediaVideo;
 import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -156,6 +163,7 @@ public class Telegram {
 
     /** Sends a file Telegram already has, by file_id: instant, no upload. False if Telegram refused it. */
     public boolean sendCached(long chatId, String fileId, String kind, InlineKeyboardMarkup markup) {
+        if ("album".equals(kind)) return sendCachedAlbum(chatId, fileId);
         String chat = String.valueOf(chatId);
         InputFile input = new InputFile(fileId);
         try {
@@ -172,6 +180,75 @@ public class Telegram {
             log.warn("Cached file_id was refused, downloading again: {}", e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Sends videos and pictures as albums of up to 10. The returned file id lists every item
+     * as "kind:fileId,..." with kind "album", so {@link #sendCached} can send it again.
+     */
+    public SentFile sendAlbum(long chatId, List<File> files, String lang) {
+        List<String> ids = new ArrayList<>();
+        List<File> fitting = files.stream().filter(f -> f.length() <= UPLOAD_LIMIT).toList();
+        for (int i = 0; i < fitting.size(); i += 10) {
+            List<File> chunk = fitting.subList(i, Math.min(fitting.size(), i + 10));
+            if (chunk.size() == 1) {
+                SentFile one = sendFile(chatId, chunk.get(0), lang);
+                if (one != null) ids.add(one.kind() + ":" + one.fileId());
+                continue;
+            }
+            List<InputMedia> media = new ArrayList<>();
+            for (File f : chunk) {
+                InputMedia m = isPicture(f.getName()) ? new InputMediaPhoto() : new InputMediaVideo();
+                m.setMedia(f, f.getName());
+                media.add(m);
+            }
+            try {
+                for (Message m : bot.execute(SendMediaGroup.builder().chatId(String.valueOf(chatId)).medias(media).build())) {
+                    if (m.hasVideo()) ids.add("video:" + m.getVideo().getFileId());
+                    else if (m.hasPhoto()) ids.add("photo:" + largestPhoto(m));
+                }
+            } catch (TelegramApiException e) {
+                log.warn("Sending an album failed: {}", e.getMessage());
+            }
+        }
+        if (fitting.size() < files.size()) send(chatId, Messages.get(lang, "file_too_big"));
+        return ids.isEmpty() ? null : new SentFile(String.join(",", ids), "album");
+    }
+
+    private boolean sendCachedAlbum(long chatId, String list) {
+        String[] items = list.split(",");
+        try {
+            for (int i = 0; i < items.length; i += 10) {
+                String[] chunk = Arrays.copyOfRange(items, i, Math.min(items.length, i + 10));
+                if (chunk.length == 1) {
+                    String[] kindId = chunk[0].split(":", 2);
+                    if (!sendCached(chatId, kindId[1], kindId[0], null)) return false;
+                    continue;
+                }
+                List<InputMedia> media = new ArrayList<>();
+                for (String item : chunk) {
+                    String[] kindId = item.split(":", 2);
+                    InputMedia m = "photo".equals(kindId[0]) ? new InputMediaPhoto() : new InputMediaVideo();
+                    m.setMedia(kindId[1]);
+                    media.add(m);
+                }
+                bot.execute(SendMediaGroup.builder().chatId(String.valueOf(chatId)).medias(media).build());
+            }
+            return true;
+        } catch (Exception e) {
+            log.warn("Cached album was refused, downloading again: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean isPicture(String name) {
+        return name.toLowerCase(Locale.ROOT).matches(".*\\.(jpe?g|png|webp)");
+    }
+
+    private static String largestPhoto(Message m) {
+        return m.getPhoto().stream()
+                .max(java.util.Comparator.comparingInt(p -> p.getWidth() * p.getHeight()))
+                .orElseThrow().getFileId();
     }
 
     public SentFile sendDocument(long chatId, File file, String caption, String lang) {

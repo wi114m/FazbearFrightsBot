@@ -21,6 +21,9 @@ import java.util.Map;
 public class LinkHandler {
 
     static final String AUDIO_PREFIX = "AUDIO_";
+    /** "VQ_720_token": the same link again, no higher than 720p. */
+    static final String QUALITY_PREFIX = "VQ_";
+    static final int[] QUALITIES = {360, 480, 1080}; // the default is 720p
     /** Remembered links behind "audio only" buttons; older buttons answer "expired". */
     private static final int MAX_AUDIO_BUTTONS = 5000;
 
@@ -67,16 +70,41 @@ public class LinkHandler {
             queueAudio(provider.name(), userId, chatId, url, lang);
             return true;
         }
-        InlineKeyboardMarkup audioButton = audioButton(url, lang);
-        if (downloads.sendCached(DownloadService.videoKey(url), userId, chatId, provider.name(), url, audioButton)) return true;
-        tasks.heavy(provider.name(), chatId, lang,
-                () -> downloads.downloadVideo(provider, userId, chatId, url, lang, audioButton));
+        queueVideo(provider, userId, chatId, url, lang, null);
         return true;
+    }
+
+    private void queueVideo(DownloadProvider provider, long userId, long chatId, String url, String lang, Integer maxHeight) {
+        InlineKeyboardMarkup buttons = videoButtons(url, lang);
+        if (downloads.sendCached(DownloadService.videoKey(url, maxHeight), userId, chatId, provider.name(), url, buttons)) return;
+        tasks.heavy(provider.name(), chatId, lang,
+                () -> downloads.downloadVideo(provider, userId, chatId, url, lang, buttons, maxHeight));
+    }
+
+    /** "VQ_720_abc" -> {720, "abc"}, or null. */
+    static Object[] parseQuality(String data) {
+        if (data == null || !data.startsWith(QUALITY_PREFIX)) return null;
+        String[] parts = data.substring(QUALITY_PREFIX.length()).split("_", 2);
+        if (parts.length != 2 || !parts[0].matches("\\d{3,4}")) return null;
+        return new Object[]{Integer.parseInt(parts[0]), parts[1]};
     }
 
     /** True if the callback is an "audio only" button; then it is handled here. */
     public boolean handleCallback(CallbackQuery callback, String lang) {
         String data = callback.getData();
+        Object[] quality = parseQuality(data);
+        if (quality != null) {
+            String url = audioLinks.get((String) quality[1]);
+            DownloadProvider provider = url == null ? null
+                    : providers.stream().filter(p -> p.supports(url)).findFirst().orElse(null);
+            if (provider == null) {
+                tg.answerCallback(callback.getId(), Messages.get(lang, "callback_expired"));
+                return true;
+            }
+            tg.answerCallback(callback.getId(), Messages.get(lang, "callback_downloading"));
+            queueVideo(provider, callback.getFrom().getId(), callback.getMessage().getChatId(), url, lang, (Integer) quality[0]);
+            return true;
+        }
         if (data == null || !data.startsWith(AUDIO_PREFIX)) return false;
         String url = audioLinks.get(data.substring(AUDIO_PREFIX.length()));
         long chatId = callback.getMessage().getChatId();
@@ -94,14 +122,20 @@ public class LinkHandler {
         tasks.heavy(source, chatId, lang, () -> downloads.downloadAudio(source, userId, chatId, url, lang));
     }
 
-    private InlineKeyboardMarkup audioButton(String url, String lang) {
+    /** "🎵 Audio only" and a row of qualities under a video. */
+    InlineKeyboardMarkup videoButtons(String url, String lang) {
         String token = Long.toString(random.nextLong() & Long.MAX_VALUE, 36);
         audioLinks.put(token, url);
+        List<InlineKeyboardButton> qualities = new java.util.ArrayList<>();
+        for (int q : QUALITIES) {
+            qualities.add(InlineKeyboardButton.builder().text(q + "p").callbackData(QUALITY_PREFIX + q + "_" + token).build());
+        }
         return InlineKeyboardMarkup.builder()
                 .keyboardRow(Collections.singletonList(InlineKeyboardButton.builder()
                         .text(Messages.get(lang, "btn_audio_only"))
                         .callbackData(AUDIO_PREFIX + token)
                         .build()))
+                .keyboardRow(qualities)
                 .build();
     }
 }
