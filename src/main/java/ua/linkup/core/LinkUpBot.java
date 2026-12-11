@@ -34,6 +34,7 @@ import ua.linkup.power.PowerGate;
 import ua.linkup.power.PowerMonitor;
 import ua.linkup.power.PowerReader;
 import ua.linkup.power.PowerStats;
+import ua.linkup.power.PowerSaver;
 import ua.linkup.power.SafeShutdown;
 import ua.linkup.storage.OutboxDao;
 import ua.linkup.storage.SettingsDao;
@@ -110,7 +111,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
         Outbox outbox = new Outbox(new OutboxDao(db), (chatId, text) ->
                 execute(SendMessage.builder().chatId(String.valueOf(chatId)).text(text).build()), tasks::light);
         if (Config.POWER_ALERTS && !Config.ADMIN_IDS.isEmpty()) power.addListener(new PowerAlerts(outbox, Config.ADMIN_IDS));
-        power.addListener(new SafeShutdown(power));
+        // A powered-off laptop stays off: where it can sleep with an alarm it does that instead
+        if (PowerSaver.enabled()) {
+            new PowerSaver(power).start(scheduler);
+        } else {
+            power.addListener(new SafeShutdown(power));
+        }
         power.start(scheduler);
         outbox.start(scheduler);
         this.inline = new InlineSearch(tg, tasks, new FileCacheDao(db), settings, power::onBattery);

@@ -1,0 +1,15 @@
+# Sleep (suspend to RAM) with an RTC alarm: the bot starts this when there is no power, so the
+# laptop survives a long outage on a sliver of battery and wakes by itself every POWER_WAKE_MINUTES.
+# install.sh copies it to /etc/systemd/system/ and lets the bot's user start it (polkit).
+#   sudo systemctl start linkup-sleep    - test: sleeps and wakes after POWER_WAKE_MINUTES
+#   journalctl -u linkup-sleep           - what happened
+
+[Unit]
+Description=LinkUp: sleep until the RTC alarm (no power)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/linkup/linkup.env
+# $$ is a literal $ for the shell (systemd would expand ${...} itself)
+ExecStart=/bin/sh -c 'm=$${POWER_WAKE_MINUTES:-10}; case "$$m" in ""|*[!0-9]*) m=10;; esac; [ "$$m" -ge 1 ] || m=1; exec /usr/sbin/rtcwake -m mem -s $$((m * 60))'
+TimeoutStartSec=infinity

@@ -127,7 +127,7 @@ public class PowerMonitor {
         }
     }
 
-    void check() {
+    synchronized void check() { // the scheduler and PowerSaver (after a wake-up) both call it
         long now = clock.getAsLong();
         PowerState current = read();
         boolean wasOnMains = state.onMains();

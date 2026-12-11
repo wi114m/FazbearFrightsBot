@@ -82,6 +82,18 @@ public final class Config {
     public static final long POWER_SHUTDOWN_PERCENT = number("POWER_SHUTDOWN_PERCENT", isWindows() ? 0 : 7);
     /** How the server is powered off (needs the polkit rule that install.sh adds). */
     public static final String POWER_SHUTDOWN_COMMAND = get("POWER_SHUTDOWN_COMMAND", "systemctl poweroff");
+    /**
+     * Sleep with an RTC alarm instead of powering off, so the server comes back by itself after
+     * a power cut (linkup-sleep.service from install.sh). Empty = off: power off on low battery instead.
+     */
+    public static final String POWER_SLEEP_COMMAND = get("POWER_SLEEP_COMMAND",
+            isWindows() ? "" : "systemctl start linkup-sleep.service");
+    /** Without power and internet, sleep after this many minutes. */
+    public static final long POWER_SLEEP_AFTER_MINUTES = number("POWER_SLEEP_AFTER_MINUTES", 3);
+    /** Without power but with internet, keep serving down to this battery level, then sleep. */
+    public static final long POWER_SLEEP_BATTERY_PERCENT = number("POWER_SLEEP_BATTERY_PERCENT", 20);
+    /** While asleep without power, wake this often to check for power (linkup-sleep reads it too). */
+    public static final long POWER_WAKE_MINUTES = number("POWER_WAKE_MINUTES", 10);
 
     // --- Heavy-task queue (yt-dlp, ffmpeg, rembg, Stable Diffusion) ---
     /** Heavy tasks running at once; 2 fits a 2-core / 4 GB server. */

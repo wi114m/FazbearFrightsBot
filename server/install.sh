@@ -67,6 +67,7 @@ for candidate in "$SCRIPT_DIR/.env.example" "$SCRIPT_DIR/../.env.example"; do
 done
 [[ -n $ENV_EXAMPLE ]] || die ".env.example not found next to the script"
 UNIT_FILE="$SCRIPT_DIR/linkup-bot.service"
+SLEEP_UNIT_FILE="$SCRIPT_DIR/linkup-sleep.service"
 [[ -f $UNIT_FILE ]] || die "linkup-bot.service not found next to the script"
 
 case "$(uname -m)" in
@@ -208,7 +209,7 @@ EOF
 fi
 
 # --- let the bot power the server off on low battery (POWER_SHUTDOWN_PERCENT) ---
-step "Allowing $APP_USER to power off the server on low battery"
+step "Allowing $APP_USER to sleep (with a wake-up alarm) and power off the server"
 install -d /etc/polkit-1/rules.d
 cat > /etc/polkit-1/rules.d/50-linkup-poweroff.rules <<RULES
 // Written by linkup install.sh: the bot shuts the laptop down cleanly before the battery dies
@@ -220,12 +221,29 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
 });
+// Without power the bot puts the laptop to sleep with an RTC alarm (linkup-sleep.service)
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "linkup-sleep.service" &&
+        action.lookup("verb") == "start" &&
+        subject.user == "$APP_USER") {
+        return polkit.Result.YES;
+    }
+});
 RULES
 chmod 644 /etc/polkit-1/rules.d/50-linkup-poweroff.rules
 
 # --- service ---
 step "systemd service $SERVICE"
 install -o root -g root -m 644 "$UNIT_FILE" "/etc/systemd/system/$SERVICE.service"
+if [[ -f $SLEEP_UNIT_FILE ]] && command -v rtcwake >/dev/null && grep -qw mem /sys/power/state 2>/dev/null; then
+    install -o root -g root -m 644 "$SLEEP_UNIT_FILE" /etc/systemd/system/linkup-sleep.service
+    echo "Sleep with a wake-up alarm: on (linkup-sleep.service)"
+else
+    rm -f /etc/systemd/system/linkup-sleep.service
+    grep -q '^POWER_SLEEP_COMMAND=' "$CONF_FILE" || echo 'POWER_SLEEP_COMMAND=' >> "$CONF_FILE"
+    warn "This machine cannot sleep with an alarm (rtcwake / suspend to RAM): it will power off on low battery"
+fi
 systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null
 
