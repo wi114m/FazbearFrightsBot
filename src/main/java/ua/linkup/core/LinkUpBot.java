@@ -94,7 +94,8 @@ public class LinkUpBot extends TelegramLongPollingBot {
         // /settings: the chosen language applies to every module through Messages.langOf
         this.settings = new UserSettings(new SettingsDao(db));
         Messages.useChosenLanguage(settings::lang);
-        this.settingsMenu = new SettingsMenu(tg, settings);
+        // The command menu follows a language picked in /settings
+        this.settingsMenu = new SettingsMenu(tg, settings, id -> tasks.light(() -> applyCommands(id)));
         this.music = new MusicHandler(tg, downloads, tasks, settings);
         this.links = new LinkHandler(tg, tasks, downloads, providers, settings);
         this.converter = new Converter(tg, tasks, cleaner.dir(), new FileCacheDao(db));
@@ -258,10 +259,10 @@ public class LinkUpBot extends TelegramLongPollingBot {
         if (parts.length > 1 && parts[1].equals(AdminCommands.ARCHIVE_PAYLOAD)) {
             File zipFile = new File(cleaner.dir(), "Transator.zip");
             if (zipFile.exists()) {
-                tg.send(chatId, "🎁 Here is your archive:");
+                tg.send(chatId, Messages.get(lang, "archive_here"));
                 tg.sendFile(chatId, zipFile, lang);
             } else {
-                tg.send(chatId, "❌ Вибачте, архів зараз недоступний (файл не знайдено).");
+                tg.send(chatId, Messages.get(lang, "archive_missing"));
             }
             return;
         }
@@ -327,20 +328,66 @@ public class LinkUpBot extends TelegramLongPollingBot {
         scheduler.shutdownNow();
     }
 
-    /** Sets the command menu:/start (+/imagine) for everyone, plus admin commands for ADMIN_IDS. */
-    public void registerCommands() {
-        List<BotCommand> defaultCommands = new ArrayList<>();
-        defaultCommands.add(new BotCommand("/start", "Start the bot"));
-        defaultCommands.add(new BotCommand("/settings", "Settings: language, quality, audio"));
-        defaultCommands.add(new BotCommand("/power", "Є світло? Статистика відключень"));
-        if (Config.FEATURE_IMAGINE) defaultCommands.add(new BotCommand("/imagine", "Start generate img"));
-        try {
-            execute(new SetMyCommands(defaultCommands, new BotCommandScopeDefault(), null));
-        } catch (TelegramApiException e) {
-            log.error("Unexpected error", e);
-        }
+    static List<BotCommand> userCommands(String lang) {
+        List<BotCommand> commands = new ArrayList<>();
+        commands.add(new BotCommand("/start", Messages.get(lang, "cmd_start")));
+        commands.add(new BotCommand("/settings", Messages.get(lang, "cmd_settings")));
+        commands.add(new BotCommand("/power", Messages.get(lang, "cmd_power")));
+        if (Config.FEATURE_IMAGINE) commands.add(new BotCommand("/imagine", Messages.get(lang, "cmd_imagine")));
+        return commands;
+    }
 
-        List<BotCommand> adminCommands = new ArrayList<>(defaultCommands);
+    /**
+     * The command menu in every language (Telegram shows the one of the user's app),
+     * plus each admin's own menu with the admin commands.
+     */
+    public void registerCommands() {
+        setCommands(userCommands(Messages.DEFAULT_LANG), new BotCommandScopeDefault(), null);
+        for (String lang : Messages.SUPPORTED) setCommands(userCommands(lang), new BotCommandScopeDefault(), lang);
+        for (Long adminId : Config.ADMIN_IDS) applyCommands(adminId);
+        if (Config.ADMIN_IDS.isEmpty()) log.warn("ADMIN_IDS is empty: admin commands are disabled");
+    }
+
+    /**
+     * A user's own command menu: a language picked in /settings overrides the app's language.
+     * Admins always have their own menu (with admin commands), in every language or the picked one.
+     */
+    void applyCommands(long userId) {
+        String chosen = settings.lang(userId);
+        BotCommandScopeChat scope = new BotCommandScopeChat(String.valueOf(userId));
+        if (Config.isAdmin(userId)) {
+            // A menu with a language code wins over one without, so those go when a language is picked
+            for (String lang : Messages.SUPPORTED) {
+                if (chosen == null) setCommands(adminCommands(lang), scope, lang);
+                else deleteCommands(scope, lang);
+            }
+            setCommands(adminCommands(chosen != null ? chosen : Messages.DEFAULT_LANG), scope, null);
+        } else if (chosen != null) {
+            setCommands(userCommands(chosen), scope, null);
+        } else {
+            deleteCommands(scope, null);
+        }
+    }
+
+    private void setCommands(List<BotCommand> commands, org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScope scope,
+                             String lang) {
+        try {
+            execute(new SetMyCommands(commands, scope, lang));
+        } catch (TelegramApiException e) {
+            log.warn("Setting the command menu failed: {}", e.getMessage());
+        }
+    }
+
+    private void deleteCommands(org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScope scope, String lang) {
+        try {
+            execute(new org.telegram.telegrambots.meta.api.methods.commands.DeleteMyCommands(scope, lang));
+        } catch (TelegramApiException e) {
+            log.debug("Deleting the command menu failed: {}", e.getMessage());
+        }
+    }
+
+    private static List<BotCommand> adminCommands(String lang) {
+        List<BotCommand> adminCommands = new ArrayList<>(userCommands(lang));
         adminCommands.add(new BotCommand("/stats", "Статистика: користувачі, завантаження"));
         adminCommands.add(new BotCommand("/status", "Стан сервера: CPU, RAM, диск, черга"));
         adminCommands.add(new BotCommand("/broadcast", "Розсилка всім (з підтвердженням)"));
@@ -348,13 +395,6 @@ public class LinkUpBot extends TelegramLongPollingBot {
         adminCommands.add(new BotCommand("/unban", "Розблокувати користувача"));
         adminCommands.add(new BotCommand("/update_ytdlp", "Оновити yt-dlp зараз"));
         adminCommands.add(new BotCommand("/join_thread", "Приєднати бота до вітки"));
-        for (Long adminId : Config.ADMIN_IDS) {
-            try {
-                execute(new SetMyCommands(adminCommands, new BotCommandScopeChat(String.valueOf(adminId)), null));
-            } catch (TelegramApiException e) {
-                log.error("Unexpected error", e);
-            }
-        }
-        if (Config.ADMIN_IDS.isEmpty()) log.warn("ADMIN_IDS is empty: admin commands are disabled");
+        return adminCommands;
     }
 }

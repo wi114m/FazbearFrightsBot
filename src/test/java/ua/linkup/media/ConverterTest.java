@@ -103,4 +103,28 @@ class ConverterTest {
 
         assertTrue(FfmpegCommands.mp3(in, out).contains("libmp3lame"));
     }
+
+    @Test
+    void gifButtonUnderADownloadedVideoUsesThatVideo() {
+        FakeTelegram tg = new FakeTelegram();
+        Converter converter = new Converter(tg, null, new java.io.File("unused"), null);
+        org.telegram.telegrambots.meta.api.objects.CallbackQuery cb = new org.telegram.telegrambots.meta.api.objects.CallbackQuery();
+        cb.setId("1");
+        cb.setData(Converter.GIF_FROM_MESSAGE);
+        org.telegram.telegrambots.meta.api.objects.Message m = new org.telegram.telegrambots.meta.api.objects.Message();
+        m.setChat(new org.telegram.telegrambots.meta.api.objects.Chat(5L, "private"));
+        cb.setMessage(m);
+
+        assertTrue(converter.handleCallback(cb, "en"));
+        assertEquals(ua.linkup.core.Messages.get("en", "callback_expired"), tg.callbacks.get(0), "no video in the message");
+
+        org.telegram.telegrambots.meta.api.objects.Video video = new org.telegram.telegrambots.meta.api.objects.Video();
+        video.setFileId("F");
+        video.setFileUniqueId("U");
+        video.setFileSize(Converter.DOWNLOAD_LIMIT + 1);
+        m.setVideo(video);
+        assertTrue(converter.handleCallback(cb, "uk"));
+        assertEquals(ua.linkup.core.Messages.get("uk", "gif_too_big"), tg.callbacks.get(1));
+        assertTrue(Converter.GIF_FROM_MESSAGE.length() <= 64);
+    }
 }

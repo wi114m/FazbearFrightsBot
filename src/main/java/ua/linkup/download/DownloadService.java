@@ -78,10 +78,18 @@ public class DownloadService {
      * dropped from the cache and false is returned, so the caller downloads it again.
      */
     public boolean sendCached(String key, long userId, long chatId, String source, String url, InlineKeyboardMarkup markup) {
+        return sendCached(key, userId, chatId, source, url, markup, null);
+    }
+
+    /** replaceId: a video message of the bot to put the cached video into, instead of sending a new one. */
+    public boolean sendCached(String key, long userId, long chatId, String source, String url, InlineKeyboardMarkup markup,
+                              Integer replaceId) {
         if (fileCache == null) return false;
         FileCacheDao.CachedFile cached = fileCache.get(key);
         if (cached == null) return false;
-        if (tg.sendCached(chatId, cached.fileId(), cached.kind(), markup)) {
+        boolean replaced = replaceId != null && "video".equals(cached.kind())
+                && tg.replaceCachedVideo(chatId, replaceId, cached.fileId(), markup);
+        if (replaced || tg.sendCached(chatId, cached.fileId(), cached.kind(), markup)) {
             if (history != null) history.record(userId, chatId, source + ":cache", url, true, null, 0);
             log.info("Sent {} from cache", key);
             return true;
@@ -102,6 +110,12 @@ public class DownloadService {
      */
     public void downloadVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
                               InlineKeyboardMarkup markup, Integer maxHeight) {
+        downloadVideo(provider, userId, chatId, url, lang, markup, maxHeight, null);
+    }
+
+    /** replaceId: the bot's video message whose quality button was pressed; the new video goes into it. */
+    public void downloadVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
+                              InlineKeyboardMarkup markup, Integer maxHeight, Integer replaceId) {
         String safeUrl = InputValidator.validateUrl(url);
         if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
         boolean pictures = GalleryDl.handles(provider);
@@ -110,28 +124,29 @@ public class DownloadService {
             return;
         }
         // If yt-dlp finds no video, the post may be pictures: then gallery-dl tries quietly first
-        Outcome outcome = runVideo(provider, userId, chatId, safeUrl, lang, markup, maxHeight, maxHeight == null, pictures);
+        Outcome outcome = runVideo(provider, userId, chatId, safeUrl, lang, markup, maxHeight, maxHeight == null, pictures, replaceId);
         if (outcome == Outcome.TOO_BIG) {
             tg.send(chatId, Messages.format(lang, "video_retry_smaller", FALLBACK_HEIGHT));
-            runVideo(provider, userId, chatId, safeUrl, lang, markup, FALLBACK_HEIGHT, false, false);
+            runVideo(provider, userId, chatId, safeUrl, lang, markup, FALLBACK_HEIGHT, false, false, replaceId);
         } else if (outcome == Outcome.FAILED && pictures) {
             runGallery(provider, userId, chatId, safeUrl, lang);
         }
     }
 
     private Outcome runVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
-                             InlineKeyboardMarkup markup, Integer maxHeight, boolean quietIfTooBig, boolean quietIfFailed) {
+                             InlineKeyboardMarkup markup, Integer maxHeight, boolean quietIfTooBig, boolean quietIfFailed,
+                             Integer replaceId) {
         File workDir = new File(downloadsDir, "video_" + UUID.randomUUID());
         workDir.mkdirs();
         return run(new Job(userId, chatId, lang, provider.name(), url, videoKey(url, maxHeight), markup, workDir,
-                false, quietIfTooBig, quietIfFailed), provider.command(url, workDir, maxHeight));
+                false, quietIfTooBig, quietIfFailed, replaceId), provider.command(url, workDir, maxHeight));
     }
 
     /** Pictures (and a TikTok post's music) through gallery-dl, sent as albums. */
     private void runGallery(DownloadProvider provider, long userId, long chatId, String url, String lang) {
         File workDir = new File(downloadsDir, "video_" + UUID.randomUUID());
         workDir.mkdirs();
-        run(new Job(userId, chatId, lang, provider.name(), url, videoKey(url), null, workDir, false, false, false),
+        run(new Job(userId, chatId, lang, provider.name(), url, videoKey(url), null, workDir, false, false, false, null),
                 GalleryDl.command(url, workDir));
     }
 
@@ -147,7 +162,7 @@ public class DownloadService {
         // A folder per download: yt-dlp names the file after the track, and nothing else lands there
         File workDir = new File(downloadsDir, "audio_" + UUID.randomUUID());
         workDir.mkdirs();
-        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl, format), null, workDir, true, false, false),
+        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl, format), null, workDir, true, false, false, null),
                 audioCommand(safeUrl, workDir, format));
     }
 
@@ -190,7 +205,7 @@ public class DownloadService {
      */
     private record Job(long userId, long chatId, String lang, String source, String url, String cacheKey,
                        InlineKeyboardMarkup markup, File workDir, boolean audio, boolean quietIfTooBig,
-                       boolean quietIfFailed) {}
+                       boolean quietIfFailed, Integer replaceId) {}
 
     /** SENT; TOO_BIG or FAILED: nothing was sent (the user was told, unless the job is quiet about it). */
     enum Outcome { SENT, TOO_BIG, FAILED }
@@ -250,7 +265,7 @@ public class DownloadService {
             File result = results.isEmpty() ? null : results.get(0);
             Long bytes = results.isEmpty() ? null : results.stream().mapToLong(File::length).sum();
             Telegram.SentFile sent = results.isEmpty() ? null
-                    : results.size() == 1 ? tg.sendFile(chatId, result, lang, job.markup())
+                    : results.size() == 1 ? sendOne(job, result)
                     : tg.sendAlbum(chatId, results, lang);
             if (history != null) {
                 history.record(job.userId(), chatId, job.source(), job.url(), sent != null, bytes,
@@ -276,6 +291,15 @@ public class DownloadService {
             tg.deleteQuietly(chatId, progressId);
         }
         return Outcome.SENT;
+    }
+
+    /** A single file: into the pressed video message if there is one, otherwise as a new message. */
+    private Telegram.SentFile sendOne(Job job, File file) {
+        if (job.replaceId() != null && file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")) {
+            Telegram.SentFile replaced = tg.replaceVideo(job.chatId(), job.replaceId(), file, job.markup());
+            if (replaced != null) return replaced;
+        }
+        return tg.sendFile(job.chatId(), file, job.lang(), job.markup());
     }
 
     /** Finished videos, pictures and sounds in a download folder, in download order. */

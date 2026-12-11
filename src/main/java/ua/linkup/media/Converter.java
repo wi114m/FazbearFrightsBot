@@ -38,6 +38,8 @@ public class Converter {
     private static final Logger log = LoggerFactory.getLogger(Converter.class);
 
     static final String PREFIX = "CONV_";
+    /** A GIF of the video the button is under (the bot's own download): no token needed. */
+    public static final String GIF_FROM_MESSAGE = PREFIX + "GIF_m";
     /** Bots may download files up to 20 MB from Telegram. */
     static final long DOWNLOAD_LIMIT = 20L * 1024 * 1024;
     private static final int MAX_REMEMBERED = 2000;
@@ -129,10 +131,16 @@ public class Converter {
         } catch (IllegalArgumentException e) {
             return true;
         }
-        Source source = parts.length > 1 ? sources.get(parts[1]) : null;
+        boolean fromMessage = data.equals(GIF_FROM_MESSAGE);
+        Source source = fromMessage ? sourceOf(callback.getMessage())
+                : parts.length > 1 ? sources.get(parts[1]) : null;
         long chatId = callback.getMessage().getChatId();
         if (source == null) {
             tg.answerCallback(callback.getId(), Messages.get(lang, "callback_expired"));
+            return true;
+        }
+        if (fromMessage && source.size() != null && source.size() > DOWNLOAD_LIMIT) {
+            tg.answerCallback(callback.getId(), Messages.get(lang, "gif_too_big"));
             return true;
         }
         tg.answerCallback(callback.getId(), Messages.get(lang, "convert_started"));

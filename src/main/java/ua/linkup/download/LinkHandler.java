@@ -1,11 +1,14 @@
 package ua.linkup.download;
 
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
+import org.telegram.telegrambots.meta.api.objects.Message;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import ua.linkup.core.Config;
 import ua.linkup.core.Messages;
 import ua.linkup.core.Tasks;
 import ua.linkup.core.Telegram;
+import ua.linkup.media.Converter;
 import ua.linkup.security.InputValidator;
 
 import java.security.SecureRandom;
@@ -23,7 +26,10 @@ public class LinkHandler {
     static final String AUDIO_PREFIX = "AUDIO_";
     /** "VQ_720_token": the same link again, no higher than 720p. */
     static final String QUALITY_PREFIX = "VQ_";
-    static final int[] QUALITIES = {360, 480, 1080}; // the default is 720p
+    static final int[] QUALITIES = {360, 480, 720, 1080};
+    /** 720p is what a link gives without a choice; it shares its cache key (no height) with that. */
+    static final int DEFAULT_QUALITY = 720;
+    static final String TICK = "✅ ";
     /** Remembered links behind "audio only" buttons; older buttons answer "expired". */
     private static final int MAX_AUDIO_BUTTONS = 5000;
 
@@ -77,15 +83,17 @@ public class LinkHandler {
             queueAudio(provider.name(), userId, chatId, url, lang);
             return true;
         }
-        queueVideo(provider, userId, chatId, url, lang, settings != null ? settings.quality(userId) : null);
+        queueVideo(provider, userId, chatId, url, lang, settings != null ? settings.quality(userId) : null, null);
         return true;
     }
 
-    private void queueVideo(DownloadProvider provider, long userId, long chatId, String url, String lang, Integer maxHeight) {
-        InlineKeyboardMarkup buttons = videoButtons(url, lang);
-        if (downloads.sendCached(DownloadService.videoKey(url, maxHeight), userId, chatId, provider.name(), url, buttons)) return;
+    /** replaceId: the video message whose quality button was pressed (the new quality goes into it), or null. */
+    private void queueVideo(DownloadProvider provider, long userId, long chatId, String url, String lang, Integer maxHeight,
+                            Integer replaceId) {
+        InlineKeyboardMarkup buttons = videoButtons(url, lang, maxHeight);
+        if (downloads.sendCached(DownloadService.videoKey(url, maxHeight), userId, chatId, provider.name(), url, buttons, replaceId)) return;
         tasks.heavy(provider.name(), chatId, lang,
-                () -> downloads.downloadVideo(provider, userId, chatId, url, lang, buttons, maxHeight));
+                () -> downloads.downloadVideo(provider, userId, chatId, url, lang, buttons, maxHeight, replaceId));
     }
 
     /** "VQ_720_abc" -> {720, "abc"}, or null. */
@@ -108,8 +116,15 @@ public class LinkHandler {
                 tg.answerCallback(callback.getId(), Messages.get(lang, "callback_expired"));
                 return true;
             }
+            int height = (Integer) quality[0];
+            Message video = callback.getMessage();
+            if (isTicked(video, data)) {
+                tg.answerCallback(callback.getId(), Messages.format(lang, "quality_same", height));
+                return true;
+            }
             tg.answerCallback(callback.getId(), Messages.get(lang, "callback_downloading"));
-            queueVideo(provider, callback.getFrom().getId(), callback.getMessage().getChatId(), url, lang, (Integer) quality[0]);
+            queueVideo(provider, callback.getFrom().getId(), video.getChatId(), url, lang,
+                    height == DEFAULT_QUALITY ? null : height, video.hasVideo() ? video.getMessageId() : null);
             return true;
         }
         if (data == null || !data.startsWith(AUDIO_PREFIX)) return false;
@@ -130,20 +145,29 @@ public class LinkHandler {
         tasks.heavy(source, chatId, lang, () -> downloads.downloadAudio(source, userId, chatId, url, lang, format));
     }
 
-    /** "🎵 Audio only" and a row of qualities under a video. */
-    InlineKeyboardMarkup videoButtons(String url, String lang) {
+    /** True if the pressed button is the ticked one: the video already is in that quality. */
+    static boolean isTicked(Message message, String data) {
+        if (message == null || message.getReplyMarkup() == null) return false;
+        return message.getReplyMarkup().getKeyboard().stream().flatMap(List::stream)
+                .anyMatch(b -> data.equals(b.getCallbackData()) && b.getText() != null && b.getText().startsWith(TICK));
+    }
+
+    /** "🎵 Audio only", "🎞 GIF" and a row of qualities under a video; the current quality is ticked. */
+    InlineKeyboardMarkup videoButtons(String url, String lang, Integer maxHeight) {
         String token = Long.toString(random.nextLong() & Long.MAX_VALUE, 36);
         audioLinks.put(token, url);
+        int current = maxHeight != null ? maxHeight : DEFAULT_QUALITY;
         List<InlineKeyboardButton> qualities = new java.util.ArrayList<>();
         for (int q : QUALITIES) {
-            qualities.add(InlineKeyboardButton.builder().text(q + "p").callbackData(QUALITY_PREFIX + q + "_" + token).build());
+            qualities.add(InlineKeyboardButton.builder().text((q == current ? TICK : "") + q + "p")
+                    .callbackData(QUALITY_PREFIX + q + "_" + token).build());
         }
-        return InlineKeyboardMarkup.builder()
-                .keyboardRow(Collections.singletonList(InlineKeyboardButton.builder()
-                        .text(Messages.get(lang, "btn_audio_only"))
-                        .callbackData(AUDIO_PREFIX + token)
-                        .build()))
-                .keyboardRow(qualities)
-                .build();
+        List<InlineKeyboardButton> first = new java.util.ArrayList<>();
+        first.add(InlineKeyboardButton.builder().text(Messages.get(lang, "btn_audio_only")).callbackData(AUDIO_PREFIX + token).build());
+        if (Config.FEATURE_CONVERTERS) {
+            first.add(InlineKeyboardButton.builder().text(Messages.get(lang, "btn_conv_gif"))
+                    .callbackData(Converter.GIF_FROM_MESSAGE).build());
+        }
+        return InlineKeyboardMarkup.builder().keyboardRow(first).keyboardRow(qualities).build();
     }
 }

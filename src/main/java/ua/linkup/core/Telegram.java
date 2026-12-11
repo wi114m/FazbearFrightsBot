@@ -13,6 +13,7 @@ import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
 import org.telegram.telegrambots.meta.api.methods.send.SendVideo;
 import org.telegram.telegrambots.meta.api.methods.send.SendVideoNote;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageMedia;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.methods.send.SendMediaGroup;
 import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
@@ -141,7 +142,7 @@ public class Telegram {
     /** Like {@link #sendFile(long, File, String)}, with buttons under the file (may be null). */
     public SentFile sendFile(long chatId, File file, String lang, InlineKeyboardMarkup markup) {
         if (file.length() > UPLOAD_LIMIT) {
-            send(chatId, String.format("⚠️ Файл завеликий для Telegram: %.1f МБ (ліміт 50 МБ).", file.length() / 1048576.0));
+            send(chatId, Messages.get(lang, "file_too_big"));
             return null;
         }
         String name = file.getName().toLowerCase(Locale.ROOT);
@@ -165,6 +166,37 @@ public class Telegram {
             log.warn("Sending as media failed, retrying as document: {}", e.getMessage());
         }
         return sendDocument(chatId, file, null, lang);
+    }
+
+    /**
+     * Puts another video into a message the bot sent (a quality button under it was pressed),
+     * so the chat keeps one video instead of a new one per quality. Null if Telegram refused.
+     */
+    public SentFile replaceVideo(long chatId, int messageId, File file, InlineKeyboardMarkup markup) {
+        if (file.length() > UPLOAD_LIMIT) return null;
+        InputMediaVideo media = new InputMediaVideo();
+        media.setMedia(file, file.getName());
+        media.setSupportsStreaming(true);
+        return editMedia(chatId, messageId, media, markup);
+    }
+
+    /** Like {@link #replaceVideo}, with a video Telegram already has. */
+    public boolean replaceCachedVideo(long chatId, int messageId, String fileId, InlineKeyboardMarkup markup) {
+        InputMediaVideo media = new InputMediaVideo();
+        media.setMedia(fileId);
+        media.setSupportsStreaming(true);
+        return editMedia(chatId, messageId, media, markup) != null;
+    }
+
+    private SentFile editMedia(long chatId, int messageId, InputMediaVideo media, InlineKeyboardMarkup markup) {
+        try {
+            java.io.Serializable result = bot.execute(EditMessageMedia.builder().chatId(String.valueOf(chatId))
+                    .messageId(messageId).media(media).replyMarkup(markup).build());
+            if (result instanceof Message m && m.hasVideo()) return new SentFile(m.getVideo().getFileId(), "video");
+        } catch (TelegramApiException e) {
+            log.warn("Replacing the video failed, sending a new one: {}", e.getMessage());
+        }
+        return null;
     }
 
     /** Sends a file Telegram already has, by file_id: instant, no upload. False if Telegram refused it. */

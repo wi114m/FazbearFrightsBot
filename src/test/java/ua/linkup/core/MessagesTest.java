@@ -33,10 +33,40 @@ class MessagesTest {
     }
 
     @Test
-    void missingKeyFallsBackToEnglishThenKey() {
-        // de has no bg_caption
-        assertEquals(Messages.get("en", "bg_caption"), Messages.get("de", "bg_caption"));
+    void unknownKeyIsShownAsIs() {
         assertEquals("no_such_key", Messages.get("uk", "no_such_key"));
+    }
+
+    /** Every text exists in every language with the same placeholders: nobody gets English by accident. */
+    @Test
+    void everyLanguageHasEveryTextWithTheSamePlaceholders() throws Exception {
+        Properties en = load("en");
+        for (String lang : new String[]{"uk", "de", "es"}) {
+            Properties p = load(lang);
+            assertEquals(en.stringPropertyNames(), p.stringPropertyNames(), lang);
+            for (String key : en.stringPropertyNames()) {
+                assertEquals(placeholders(en.getProperty(key)), placeholders(p.getProperty(key)), lang + " " + key);
+            }
+        }
+        for (String key : en.stringPropertyNames()) {
+            assertFalse(en.getProperty(key).matches("(?s).*[\\u0400-\\u04FF].*"), "Ukrainian in English: " + key);
+        }
+    }
+
+    private static java.util.List<String> placeholders(String text) {
+        java.util.List<String> found = new java.util.ArrayList<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("%[sd%]").matcher(text);
+        while (m.find()) found.add(m.group());
+        return found;
+    }
+
+    private Properties load(String lang) throws Exception {
+        Properties p = new Properties();
+        try (var in = getClass().getClassLoader().getResourceAsStream("i18n/messages_" + lang + ".properties")) {
+            assertNotNull(in, lang);
+            p.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+        }
+        return p;
     }
 
     @Test

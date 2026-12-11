@@ -87,19 +87,19 @@ public class SubscriptionService {
                     .text(Messages.get(lang, "sub_req"))
                     .replyMarkup(markup)
                     .build());
-            if (callbackId != null) tg.answerCallback(callbackId, "⚠️ Перевірте особисті повідомлення від бота!");
+            if (callbackId != null) tg.answerCallback(callbackId, Messages.get(lang, "sub_check_dm"));
         } catch (TelegramApiException e) {
             // 2. Бот не може написати в ЛС (юзер його не запускав): коротке повідомлення в чат/гілку
             SendMessage fallbackMsg = SendMessage.builder()
                     .chatId(String.valueOf(fallbackChatId))
-                    .text("⚠️ [" + user.getFirstName() + "](tg://user?id=" + userId + "), я не можу написати вам в ЛС! Запустіть мене (@"
-                            + Config.BOT_USERNAME + "), щоб отримати доступ.")
+                    .text(Messages.format(lang, "sub_cant_dm",
+                            "[" + user.getFirstName() + "](tg://user?id=" + userId + ")", Config.BOT_USERNAME))
                     .parseMode("Markdown")
                     .build();
             if (fallbackThreadId != null) fallbackMsg.setMessageThreadId(fallbackThreadId);
             try { tg.bot().execute(fallbackMsg); } catch (Exception ignored) {}
 
-            if (callbackId != null) tg.answerCallback(callbackId, "❌ Спочатку запустіть бота в ЛС!");
+            if (callbackId != null) tg.answerCallback(callbackId, Messages.get(lang, "sub_start_first"));
         }
     }
 }

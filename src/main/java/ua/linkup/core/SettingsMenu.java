@@ -28,10 +28,17 @@ public class SettingsMenu {
 
     private final Telegram tg;
     private final UserSettings settings;
+    private final java.util.function.LongConsumer languageChanged;
 
     public SettingsMenu(Telegram tg, UserSettings settings) {
+        this(tg, settings, id -> { });
+    }
+
+    /** languageChanged: called with the user id after a language is picked (to translate the command menu). */
+    public SettingsMenu(Telegram tg, UserSettings settings, java.util.function.LongConsumer languageChanged) {
         this.tg = tg;
         this.settings = settings;
+        this.languageChanged = languageChanged;
     }
 
     public void show(long chatId, long userId, String lang) {
@@ -49,7 +56,10 @@ public class SettingsMenu {
 
         if (value != null) {
             switch (section) {
-                case "L" -> settings.setLang(userId, AUTO.equals(value) ? null : value);
+                case "L" -> {
+                    settings.setLang(userId, AUTO.equals(value) ? null : value);
+                    languageChanged.accept(userId);
+                }
                 case "Q" -> settings.setQuality(userId, value.matches("\\d{3,4}") ? Integer.valueOf(value) : null);
                 case "A" -> settings.setAudioFormat(userId, value);
                 default -> { }

@@ -33,12 +33,12 @@ public class ImageGenerator {
     /** Handles the full "/imagine ..." text. */
     public void handleCommand(long chatId, String text, String lang) {
         if (!Config.FEATURE_IMAGINE) {
-            tg.send(chatId, "🛠 Генерація зображень тимчасово недоступна.");
+            tg.send(chatId, Messages.get(lang, "imagine_off"));
             return;
         }
         String prompt = InputValidator.sanitizePrompt(text.replaceFirst("/imagine", ""));
         if (prompt == null) {
-            tg.send(chatId, "⚠️ Будь ласка, додайте опис після команди.\nНаприклад: `/imagine кіт у космосі`");
+            tg.send(chatId, Messages.get(lang, "imagine_usage"));
             return;
         }
         generate(chatId, prompt, lang);
