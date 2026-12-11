@@ -38,6 +38,8 @@ public final class Config {
     public static final String YT_DLP_PATH = get("YT_DLP_PATH", "yt-dlp");
     public static final String FFMPEG_PATH = get("FFMPEG_PATH", "ffmpeg");
     public static final String REMBG_PATH = get("REMBG_PATH", "rembg");
+    /** gallery-dl: photo posts and galleries (TikTok photos, X pictures, Reddit, Pinterest) that yt-dlp cannot get. */
+    public static final String GALLERY_DL_PATH = get("GALLERY_DL_PATH", "gallery-dl");
     public static final String PYTHON_PATH = get("PYTHON_PATH", isWindows() ? "python" : "python3");
     public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "gen.py");
     public static final String REALESRGAN_PATH = get("REALESRGAN_PATH", "");
@@ -100,6 +102,8 @@ public final class Config {
     public static final boolean FEATURE_REMOVE_BG = flag("FEATURE_REMOVE_BG", true);
     /** Video → GIF / video note / compress / mp3, voice → mp3 (ffmpeg, private chats only). */
     public static final boolean FEATURE_CONVERTERS = flag("FEATURE_CONVERTERS", true);
+    /** Photo posts through gallery-dl (GALLERY_DL_PATH). */
+    public static final boolean FEATURE_GALLERY = flag("FEATURE_GALLERY", true);
 
     private Config() {}
 

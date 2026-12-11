@@ -15,6 +15,7 @@ import org.telegram.telegrambots.meta.api.methods.send.SendVideoNote;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.DeleteMessage;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.methods.send.SendMediaGroup;
+import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
 import org.telegram.telegrambots.meta.api.objects.InputFile;
 import org.telegram.telegrambots.meta.api.objects.media.InputMedia;
 import org.telegram.telegrambots.meta.api.objects.media.InputMediaPhoto;
@@ -150,6 +151,11 @@ public class Telegram {
                         .supportsStreaming(true).replyMarkup(markup).build());
                 return m != null && m.hasVideo() ? new SentFile(m.getVideo().getFileId(), "video") : null;
             }
+            if (isPicture(name) && file.length() <= PHOTO_LIMIT) {
+                Message m = bot.execute(SendPhoto.builder().chatId(String.valueOf(chatId)).photo(new InputFile(file))
+                        .replyMarkup(markup).build());
+                return m != null && m.hasPhoto() ? new SentFile(largestPhoto(m), "photo") : null;
+            }
             if (name.endsWith(".mp3") || name.endsWith(".m4a")) {
                 Message m = bot.execute(SendAudio.builder().chatId(String.valueOf(chatId)).audio(new InputFile(file))
                         .replyMarkup(markup).build());
@@ -173,6 +179,7 @@ public class Telegram {
                 case "audio" -> bot.execute(SendAudio.builder().chatId(chat).audio(input).replyMarkup(markup).build());
                 case "animation" -> bot.execute(SendAnimation.builder().chatId(chat).animation(input).replyMarkup(markup).build());
                 case "video_note" -> bot.execute(SendVideoNote.builder().chatId(chat).videoNote(input).replyMarkup(markup).build());
+                case "photo" -> bot.execute(SendPhoto.builder().chatId(chat).photo(input).build());
                 default -> bot.execute(SendDocument.builder().chatId(chat).document(input).replyMarkup(markup).build());
             }
             return true;
@@ -188,7 +195,9 @@ public class Telegram {
      */
     public SentFile sendAlbum(long chatId, List<File> files, String lang) {
         List<String> ids = new ArrayList<>();
-        List<File> fitting = files.stream().filter(f -> f.length() <= UPLOAD_LIMIT).toList();
+        // Albums hold photos and videos; sounds (a TikTok post's music) and oversized photos go after them alone
+        List<File> fitting = files.stream().filter(f -> f.length() <= UPLOAD_LIMIT && groupable(f)).toList();
+        List<File> alone = files.stream().filter(f -> f.length() <= UPLOAD_LIMIT && !groupable(f)).toList();
         for (int i = 0; i < fitting.size(); i += 10) {
             List<File> chunk = fitting.subList(i, Math.min(fitting.size(), i + 10));
             if (chunk.size() == 1) {
@@ -211,12 +220,18 @@ public class Telegram {
                 log.warn("Sending an album failed: {}", e.getMessage());
             }
         }
-        if (fitting.size() < files.size()) send(chatId, Messages.get(lang, "file_too_big"));
+        for (File f : alone) {
+            SentFile one = sendFile(chatId, f, lang);
+            if (one != null) ids.add(one.kind() + ":" + one.fileId());
+        }
+        if (fitting.size() + alone.size() < files.size()) send(chatId, Messages.get(lang, "file_too_big"));
         return ids.isEmpty() ? null : new SentFile(String.join(",", ids), "album");
     }
 
     private boolean sendCachedAlbum(long chatId, String list) {
-        String[] items = list.split(",");
+        String[] all = list.split(",");
+        String[] items = Arrays.stream(all).filter(i -> i.startsWith("photo:") || i.startsWith("video:")).toArray(String[]::new);
+        String[] alone = Arrays.stream(all).filter(i -> !i.startsWith("photo:") && !i.startsWith("video:")).toArray(String[]::new);
         try {
             for (int i = 0; i < items.length; i += 10) {
                 String[] chunk = Arrays.copyOfRange(items, i, Math.min(items.length, i + 10));
@@ -234,11 +249,23 @@ public class Telegram {
                 }
                 bot.execute(SendMediaGroup.builder().chatId(String.valueOf(chatId)).medias(media).build());
             }
+            for (String item : alone) {
+                String[] kindId = item.split(":", 2);
+                if (!sendCached(chatId, kindId[1], kindId[0], null)) return false;
+            }
             return true;
         } catch (Exception e) {
             log.warn("Cached album was refused, downloading again: {}", e.getMessage());
             return false;
         }
+    }
+
+    /** Telegram's limit for files sent as photos. */
+    private static final long PHOTO_LIMIT = 10L * 1024 * 1024;
+
+    private static boolean groupable(File f) {
+        String n = f.getName().toLowerCase(Locale.ROOT);
+        return isPicture(n) ? f.length() <= PHOTO_LIMIT : n.matches(".*\\.(mp4|mov|webm|mkv)");
     }
 
     private static boolean isPicture(String name) {

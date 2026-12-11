@@ -98,19 +98,35 @@ public class DownloadService {
                               InlineKeyboardMarkup markup, Integer maxHeight) {
         String safeUrl = InputValidator.validateUrl(url);
         if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
-        boolean tooBig = runVideo(provider, userId, chatId, safeUrl, lang, markup, maxHeight, maxHeight == null);
-        if (tooBig) {
+        boolean pictures = GalleryDl.handles(provider);
+        if (pictures && GalleryDl.picturesOnly(safeUrl)) {
+            runGallery(provider, userId, chatId, safeUrl, lang);
+            return;
+        }
+        // If yt-dlp finds no video, the post may be pictures: then gallery-dl tries quietly first
+        Outcome outcome = runVideo(provider, userId, chatId, safeUrl, lang, markup, maxHeight, maxHeight == null, pictures);
+        if (outcome == Outcome.TOO_BIG) {
             tg.send(chatId, Messages.format(lang, "video_retry_smaller", FALLBACK_HEIGHT));
-            runVideo(provider, userId, chatId, safeUrl, lang, markup, FALLBACK_HEIGHT, false);
+            runVideo(provider, userId, chatId, safeUrl, lang, markup, FALLBACK_HEIGHT, false, false);
+        } else if (outcome == Outcome.FAILED && pictures) {
+            runGallery(provider, userId, chatId, safeUrl, lang);
         }
     }
 
-    private boolean runVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
-                             InlineKeyboardMarkup markup, Integer maxHeight, boolean quietIfTooBig) {
+    private Outcome runVideo(DownloadProvider provider, long userId, long chatId, String url, String lang,
+                             InlineKeyboardMarkup markup, Integer maxHeight, boolean quietIfTooBig, boolean quietIfFailed) {
         File workDir = new File(downloadsDir, "video_" + UUID.randomUUID());
         workDir.mkdirs();
         return run(new Job(userId, chatId, lang, provider.name(), url, videoKey(url, maxHeight), markup, workDir,
-                false, quietIfTooBig), provider.command(url, workDir, maxHeight));
+                false, quietIfTooBig, quietIfFailed), provider.command(url, workDir, maxHeight));
+    }
+
+    /** Pictures (and a TikTok post's music) through gallery-dl, sent as albums. */
+    private void runGallery(DownloadProvider provider, long userId, long chatId, String url, String lang) {
+        File workDir = new File(downloadsDir, "video_" + UUID.randomUUID());
+        workDir.mkdirs();
+        run(new Job(userId, chatId, lang, provider.name(), url, videoKey(url), null, workDir, false, false, false),
+                GalleryDl.command(url, workDir));
     }
 
     /** Downloads the sound of any supported link as mp3 (cover and tags included). Blocking. */
@@ -120,7 +136,7 @@ public class DownloadService {
         // A folder per download: yt-dlp names the file after the track, and nothing else lands there
         File workDir = new File(downloadsDir, "audio_" + UUID.randomUUID());
         workDir.mkdirs();
-        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl), null, workDir, true, false),
+        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl), null, workDir, true, false, false),
                 audioCommand(safeUrl, workDir));
     }
 
@@ -152,10 +168,13 @@ public class DownloadService {
      * quietIfTooBig: the caller retries in a lower quality, so "too big" is not told to the user.
      */
     private record Job(long userId, long chatId, String lang, String source, String url, String cacheKey,
-                       InlineKeyboardMarkup markup, File workDir, boolean audio, boolean quietIfTooBig) {}
+                       InlineKeyboardMarkup markup, File workDir, boolean audio, boolean quietIfTooBig,
+                       boolean quietIfFailed) {}
 
-    /** Returns true if nothing was sent because the file was too big and quietIfTooBig is set. */
-    private boolean run(Job job, List<String> command) {
+    /** SENT; TOO_BIG or FAILED: nothing was sent (the user was told, unless the job is quiet about it). */
+    enum Outcome { SENT, TOO_BIG, FAILED }
+
+    private Outcome run(Job job, List<String> command) {
         long chatId = job.chatId();
         String lang = job.lang();
         long startedAt = System.currentTimeMillis();
@@ -201,7 +220,7 @@ public class DownloadService {
             }
 
             int exitCode = process.waitFor();
-            log.info("yt-dlp ({}) finished with exit code {}", job.source(), exitCode);
+            log.info("{} ({}) finished with exit code {}", new File(command.get(0)).getName(), job.source(), exitCode);
 
             // A carousel may be partly downloaded (one item too big): send what is there
             List<File> results = job.audio()
@@ -218,26 +237,30 @@ public class DownloadService {
             }
             if (sent != null && fileCache != null) fileCache.put(job.cacheKey(), sent.fileId(), sent.kind());
             if (result == null) {
-                if (tooBig && job.quietIfTooBig()) return true;
+                if (tooBig && job.quietIfTooBig()) return Outcome.TOO_BIG;
+                if (!tooBig && !filtered && job.quietIfFailed()) return Outcome.FAILED;
                 if (tooBig) tg.send(chatId, Messages.get(lang, "file_too_big"));
                 else if (filtered) tg.send(chatId, Messages.format(lang, "too_long", Config.MAX_AUDIO_MINUTES));
                 else tg.send(chatId, Messages.get(lang, "youtube_download_error"));
+                return tooBig ? Outcome.TOO_BIG : Outcome.FAILED;
             }
         } catch (Exception e) {
-            log.error("Download failed ({})", job.source(), e);
+            log.error("Download failed ({}): {}", job.source(), e.getMessage());
+            if (job.quietIfFailed()) return Outcome.FAILED;
             tg.send(chatId, Messages.get(lang, "youtube_download_error"));
+            return Outcome.FAILED;
         } finally {
             // Файли вже в Telegram (або завантаження не вдалось): прибираємо всю папку
             deleteDir(job.workDir());
             tg.deleteQuietly(chatId, progressId);
         }
-        return false;
+        return Outcome.SENT;
     }
 
-    /** Finished videos and pictures in a download folder, in download order. */
+    /** Finished videos, pictures and sounds in a download folder, in download order. */
     static List<File> mediaFiles(File dir) {
         File[] files = dir.listFiles(f -> f.isFile() && f.length() > 0
-                && f.getName().toLowerCase(java.util.Locale.ROOT).matches(".*\\.(mp4|mov|webm|mkv|jpe?g|png|webp)")
+                && f.getName().toLowerCase(java.util.Locale.ROOT).matches(".*\\.(mp4|mov|webm|mkv|jpe?g|png|webp|mp3|m4a)")
                 && !f.getName().contains(".temp.") && !f.getName().contains(".part"));
         if (files == null) return List.of();
         java.util.Arrays.sort(files, java.util.Comparator.comparing(File::getName));

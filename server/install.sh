@@ -8,14 +8,14 @@
 #
 # Options:
 #   --jar FILE     the bot jar to install (default: next to this script, or ../target/)
-#   --no-rembg     skip the python venv with rembg (stickers and background removal will not work)
+#   --no-rembg     skip rembg (stickers and background removal will not work)
 #   --no-deno      skip deno (yt-dlp needs a JS runtime for many YouTube videos)
 #   --keep-lid     do not change what closing the laptop lid does
 #
 # Layout:
 #   /opt/linkup/linkup-bot.jar   the bot          /opt/linkup/data/bot.db   database
 #   /opt/linkup/bin/             yt-dlp, deno     /opt/linkup/logs/         logs
-#   /opt/linkup/venv/            rembg            /etc/linkup/linkup.env    settings (secrets!)
+#   /opt/linkup/venv/            gallery-dl, rembg  /etc/linkup/linkup.env  settings (secrets!)
 set -euo pipefail
 
 APP_USER=linkup
@@ -109,11 +109,14 @@ if [[ $WITH_DENO -eq 1 ]]; then
     echo "$("$APP_DIR/bin/deno" --version | head -1)"
 fi
 
-# --- rembg in a venv (stickers, background removal) ---
+# --- python venv: gallery-dl (photo posts), rembg (stickers, background removal) ---
+step "Python tools in $APP_DIR/venv"
+[[ -x $APP_DIR/venv/bin/python ]] || as_app python3 -m venv "$APP_DIR/venv"
+as_app "$APP_DIR/venv/bin/pip" install -q --upgrade pip
+as_app "$APP_DIR/venv/bin/pip" install -q --upgrade gallery-dl
+echo "gallery-dl $("$APP_DIR/venv/bin/gallery-dl" --version)"
 if [[ $WITH_REMBG -eq 1 ]]; then
-    step "rembg (python venv, a few minutes on the first run)"
-    [[ -x $APP_DIR/venv/bin/python ]] || as_app python3 -m venv "$APP_DIR/venv"
-    as_app "$APP_DIR/venv/bin/pip" install -q --upgrade pip
+    echo "Installing rembg (a few minutes on the first run)"
     as_app "$APP_DIR/venv/bin/pip" install -q --upgrade "rembg[cpu,cli]"
     echo "rembg ready (its ~170 MB model downloads on the first sticker)"
 fi
@@ -135,6 +138,7 @@ if [[ ! -f $CONF_FILE ]]; then
         -e "s|^YT_DLP_PATH=.*|YT_DLP_PATH=$APP_DIR/bin/yt-dlp|" \
         -e "s|^FFMPEG_PATH=.*|FFMPEG_PATH=/usr/bin/ffmpeg|" \
         -e "s|^REMBG_PATH=.*|REMBG_PATH=$APP_DIR/venv/bin/rembg|" \
+        -e "s|^GALLERY_DL_PATH=.*|GALLERY_DL_PATH=$APP_DIR/venv/bin/gallery-dl|" \
         -e "s|^PYTHON_PATH=.*|PYTHON_PATH=$APP_DIR/venv/bin/python|" \
         -e "s|^DOWNLOADS_DIR=.*|DOWNLOADS_DIR=$APP_DIR/downloads|" \
         -e "s|^DB_PATH=.*|DB_PATH=$APP_DIR/data/bot.db|" \

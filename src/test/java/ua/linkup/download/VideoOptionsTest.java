@@ -51,12 +51,28 @@ class VideoOptionsTest {
     }
 
     @Test
+    void pictureLinksGoToGalleryDl() {
+        assertTrue(GalleryDl.picturesOnly("https://www.tiktok.com/@chillezy/photo/7240568259186019630"));
+        assertFalse(GalleryDl.picturesOnly("https://www.tiktok.com/@u/video/1"));
+        assertFalse(GalleryDl.picturesOnly("https://example.com/photo/1"));
+        DownloadProvider twitter = YtDlpVideoProvider.defaults().stream().filter(p -> p.name().equals("twitter")).findFirst().orElseThrow();
+        DownloadProvider soundcloud = YtDlpVideoProvider.defaults().stream().filter(p -> p.name().equals("soundcloud")).findFirst().orElseThrow();
+        assertTrue(GalleryDl.handles(twitter));
+        assertFalse(GalleryDl.handles(soundcloud), "audio sources never fall back to pictures");
+
+        List<String> cmd = GalleryDl.command("https://x.com/a/status/1", new File("work"));
+        assertEquals(List.of("--", "https://x.com/a/status/1"), cmd.subList(cmd.size() - 2, cmd.size()));
+        assertEquals("{num:>03}.{extension}", cmd.get(cmd.indexOf("-f") + 1));
+        assertEquals("1-" + GalleryDl.MAX_ITEMS, cmd.get(cmd.indexOf("--range") + 1));
+    }
+
+    @Test
     void albumKeepsDownloadOrderAndSkipsUnfinishedFiles(@TempDir File dir) throws Exception {
-        for (String name : new String[]{"02.mp4", "01.mp4", "03.jpg", "04.mp4.part", "05.temp.mp4", "06.ytdl", "07.mp4"}) {
+        for (String name : new String[]{"02.mp4", "01.mp4", "03.jpg", "04.mp4.part", "05.temp.mp4", "06.ytdl", "07.mp4", "00.mp3"}) {
             Files.writeString(new File(dir, name).toPath(), "x");
         }
         Files.createFile(new File(dir, "08.mp4").toPath()); // empty: failed
-        assertEquals(List.of("01.mp4", "02.mp4", "03.jpg", "07.mp4"),
+        assertEquals(List.of("00.mp3", "01.mp4", "02.mp4", "03.jpg", "07.mp4"),
                 DownloadService.mediaFiles(dir).stream().map(File::getName).toList());
     }
 }
