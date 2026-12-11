@@ -11,6 +11,8 @@
 #   --no-rembg     skip rembg (stickers and background removal will not work)
 #   --no-deno      skip deno (yt-dlp needs a JS runtime for many YouTube videos)
 #   --keep-lid     do not change what closing the laptop lid does
+#   --env FILE     take the settings from FILE (e.g. the .env used on Windows): BOT_TOKEN,
+#                  ADMIN_IDS, ... Paths (*_PATH, *_DIR) and /imagine, upscale stay as on the server
 #
 # Layout:
 #   /opt/linkup/linkup-bot.jar   the bot          /opt/linkup/data/bot.db   database
@@ -29,6 +31,7 @@ JAR=""
 WITH_REMBG=1
 WITH_DENO=1
 SET_LID=1
+IMPORT_ENV=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -36,7 +39,8 @@ while [[ $# -gt 0 ]]; do
         --no-rembg) WITH_REMBG=0; shift ;;
         --no-deno) WITH_DENO=0; shift ;;
         --keep-lid) SET_LID=0; shift ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        --env) IMPORT_ENV=${2:?--env needs a file}; shift 2 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
     esac
 done
@@ -56,6 +60,7 @@ if [[ -z $JAR ]]; then
     done
 fi
 [[ -n $JAR && -f $JAR ]] || die "linkup-bot.jar not found. Build it (./mvnw package) or pass --jar FILE"
+[[ -z $IMPORT_ENV || -f $IMPORT_ENV ]] || die "--env: $IMPORT_ENV not found"
 ENV_EXAMPLE=""
 for candidate in "$SCRIPT_DIR/.env.example" "$SCRIPT_DIR/../.env.example"; do
     [[ -f $candidate ]] && { ENV_EXAMPLE=$candidate; break; }
@@ -149,9 +154,41 @@ if [[ ! -f $CONF_FILE ]]; then
     echo "Created from .env.example"
 else
     # Tell about settings added in newer versions; the defaults apply until they are set
-    missing=$(comm -23 <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$ENV_EXAMPLE" | sort -u) \
-                       <(sed -n 's/^\s*\(export \)\?\([A-Z_][A-Z0-9_]*\)=.*/\2/p' "$CONF_FILE" | sort -u) | tr '\n' ' ')
+    # LC_ALL=C: sort and comm must agree on the order, or comm fails (and set -e stops the script)
+    missing=$(LC_ALL=C comm -23 <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$ENV_EXAMPLE" | LC_ALL=C sort -u) \
+                       <(sed -n 's/^\s*\(export \)\?\([A-Z_][A-Z0-9_]*\)=.*/\2/p' "$CONF_FILE" | LC_ALL=C sort -u) | tr '\n' ' ' || true)
     [[ -z $missing ]] || echo "New settings (defaults are used, see $ENV_EXAMPLE): $missing"
+fi
+if [[ -n $IMPORT_ENV ]]; then
+    # Copy values from the given file; a key already in the settings is replaced in place.
+    # Values are never printed, only key names.
+    merged=$(mktemp)
+    awk -v skip='^(.*_PATH|.*_DIR|FEATURE_IMAGINE|FEATURE_UPSCALE|POWER_OVERRIDE|POWER_SHUTDOWN_COMMAND|YTDLP_UPDATE_COMMAND)$' '
+        function keyof(line) {
+            sub(/^[ \t]*export[ \t]+/, "", line)
+            return match(line, /^[A-Za-z_][A-Za-z0-9_]*=/) ? substr(line, 1, RLENGTH - 1) : ""
+        }
+        FNR == NR {
+            sub(/\r$/, "")
+            k = keyof($0)
+            if (k != "" && k !~ skip) {
+                if (!(k in val)) order[++n] = k
+                line = $0; sub(/^[ \t]*export[ \t]+/, "", line); val[k] = line
+            }
+            next
+        }
+        {
+            k = keyof($0)
+            if (k in val) { if (!(k in done)) print val[k]; done[k] = 1; next }
+            print
+        }
+        END {
+            for (i = 1; i <= n; i++) if (!(order[i] in done)) print val[order[i]]
+            for (i = 1; i <= n; i++) printf "%s ", order[i] > "/dev/stderr"
+        }' "$IMPORT_ENV" "$CONF_FILE" 2> "$merged.keys" > "$merged"
+    cat "$merged" > "$CONF_FILE"
+    echo "Taken from $IMPORT_ENV: $(cat "$merged.keys")"
+    rm -f "$merged" "$merged.keys"
 fi
 chown root:"$APP_USER" "$CONF_FILE"
 chmod 640 "$CONF_FILE"
