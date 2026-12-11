@@ -31,6 +31,7 @@ public class LinkHandler {
     private final Tasks tasks;
     private final DownloadService downloads;
     private final List<DownloadProvider> providers;
+    private final ua.linkup.core.UserSettings settings;
     private final SecureRandom random = new SecureRandom();
     /** Callback data is limited to 64 bytes, so the button carries a short token, not the URL. */
     private final Map<String, String> audioLinks = Collections.synchronizedMap(
@@ -41,6 +42,12 @@ public class LinkHandler {
             });
 
     public LinkHandler(Telegram tg, Tasks tasks, DownloadService downloads, List<DownloadProvider> providers) {
+        this(tg, tasks, downloads, providers, null);
+    }
+
+    public LinkHandler(Telegram tg, Tasks tasks, DownloadService downloads, List<DownloadProvider> providers,
+                       ua.linkup.core.UserSettings settings) {
+        this.settings = settings;
         this.tg = tg;
         this.tasks = tasks;
         this.downloads = downloads;
@@ -70,7 +77,7 @@ public class LinkHandler {
             queueAudio(provider.name(), userId, chatId, url, lang);
             return true;
         }
-        queueVideo(provider, userId, chatId, url, lang, null);
+        queueVideo(provider, userId, chatId, url, lang, settings != null ? settings.quality(userId) : null);
         return true;
     }
 
@@ -118,8 +125,9 @@ public class LinkHandler {
     }
 
     private void queueAudio(String source, long userId, long chatId, String url, String lang) {
-        if (downloads.sendCached(DownloadService.audioKey(url), userId, chatId, source, url, null)) return;
-        tasks.heavy(source, chatId, lang, () -> downloads.downloadAudio(source, userId, chatId, url, lang));
+        String format = settings != null ? settings.audioFormat(userId) : "mp3";
+        if (downloads.sendCached(DownloadService.audioKey(url, format), userId, chatId, source, url, null)) return;
+        tasks.heavy(source, chatId, lang, () -> downloads.downloadAudio(source, userId, chatId, url, lang, format));
     }
 
     /** "🎵 Audio only" and a row of qualities under a video. */

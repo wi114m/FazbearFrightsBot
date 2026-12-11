@@ -59,13 +59,19 @@ public class DownloadService {
     /** Height a too-big video is tried again at. */
     static final int FALLBACK_HEIGHT = 480;
 
-    public static String audioKey(String url) {
+    public static String audioKey(String url) { return audioKey(url, "mp3"); }
+
+    /** mp3 keeps the original keys; other formats are cached apart. */
+    public static String audioKey(String url, String format) {
         String yt = Links.youtubeId(url);
-        return yt != null ? songKey(yt) : "audio:" + Links.normalize(url);
+        if (yt != null) return songKey(yt, format);
+        return ("mp3".equals(format) ? "audio:" : "audio-" + format + ":") + Links.normalize(url);
     }
 
     /** Same key for a YouTube link and for the same track picked from search. */
-    public static String songKey(String videoId) { return "yt-mp3:" + videoId; }
+    public static String songKey(String videoId) { return songKey(videoId, "mp3"); }
+
+    public static String songKey(String videoId, String format) { return "yt-" + format + ":" + videoId; }
 
     /**
      * Sends the cached file for key, if any. Returns true if it was sent; a stale file_id is
@@ -131,22 +137,36 @@ public class DownloadService {
 
     /** Downloads the sound of any supported link as mp3 (cover and tags included). Blocking. */
     public void downloadAudio(String source, long userId, long chatId, String url, String lang) {
+        downloadAudio(source, userId, chatId, url, lang, "mp3");
+    }
+
+    /** format: "mp3" (plays everywhere) or "m4a" (YouTube's own AAC, no re-encoding). Blocking. */
+    public void downloadAudio(String source, long userId, long chatId, String url, String lang, String format) {
         String safeUrl = InputValidator.validateUrl(url);
         if (safeUrl == null) { tg.send(chatId, Messages.get(lang, "tiktok_error")); return; }
         // A folder per download: yt-dlp names the file after the track, and nothing else lands there
         File workDir = new File(downloadsDir, "audio_" + UUID.randomUUID());
         workDir.mkdirs();
-        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl), null, workDir, true, false, false),
-                audioCommand(safeUrl, workDir));
+        run(new Job(userId, chatId, lang, source, safeUrl, audioKey(safeUrl, format), null, workDir, true, false, false),
+                audioCommand(safeUrl, workDir, format));
     }
 
     /** Downloads a YouTube track picked from search. Blocking. */
     public void downloadSong(YouTubeSong song, long userId, long chatId, String lang) {
-        downloadAudio("youtube-music", userId, chatId, Links.youtubeWatchUrl(song.videoId), lang);
+        downloadSong(song, userId, chatId, lang, "mp3");
+    }
+
+    public void downloadSong(YouTubeSong song, long userId, long chatId, String lang, String format) {
+        downloadAudio("youtube-music", userId, chatId, Links.youtubeWatchUrl(song.videoId), lang, format);
     }
 
     /** yt-dlp command for "mp3 into workDir, named 'Title - Artist.mp3'". */
     static List<String> audioCommand(String url, File workDir) {
+        return audioCommand(url, workDir, "mp3");
+    }
+
+    static List<String> audioCommand(String url, File workDir, String format) {
+        boolean m4a = "m4a".equals(format);
         List<String> command = new ArrayList<>();
         command.add(Config.YT_DLP_PATH);
         // Клієнти YouTube обирає сам yt-dlp: ручні player-client/po-token швидко застарівають
@@ -154,7 +174,8 @@ public class DownloadService {
         command.add("--no-playlist");
         // No live streams, and nothing so long that the mp3 would not fit into 50 MB
         command.add("--match-filter"); command.add("!is_live & duration <? " + Config.MAX_AUDIO_MINUTES * 60);
-        command.add("-x"); command.add("--audio-format"); command.add("mp3");
+        if (m4a) { command.add("-f"); command.add("ba[ext=m4a]/ba"); } // AAC as is, no re-encoding
+        command.add("-x"); command.add("--audio-format"); command.add(m4a ? "m4a" : "mp3");
         command.add("--embed-thumbnail"); command.add("--add-metadata");
         command.add("--ffmpeg-location"); command.add(Config.FFMPEG_PATH);
         command.add("-o"); command.add(new File(workDir, "%(title).80s - %(uploader).40s.%(ext)s").getAbsolutePath());

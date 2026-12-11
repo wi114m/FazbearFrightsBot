@@ -34,7 +34,14 @@ public class MusicHandler {
     private final Map<Long, List<YouTubeSong>> results = new ConcurrentHashMap<>();
     private final Map<Long, Integer> pages = new ConcurrentHashMap<>();
 
+    private final ua.linkup.core.UserSettings settings;
+
     public MusicHandler(Telegram tg, DownloadService downloads, Tasks tasks) {
+        this(tg, downloads, tasks, null);
+    }
+
+    public MusicHandler(Telegram tg, DownloadService downloads, Tasks tasks, ua.linkup.core.UserSettings settings) {
+        this.settings = settings;
         this.tg = tg;
         this.downloads = downloads;
         this.tasks = tasks;
@@ -116,8 +123,18 @@ public class MusicHandler {
     /** Sends the track from the file_id cache if someone downloaded it before, otherwise queues it. */
     private void queueSong(YouTubeSong song, long userId, long chatId, String lang) {
         String url = Links.youtubeWatchUrl(song.videoId);
-        if (downloads.sendCached(DownloadService.songKey(song.videoId), userId, chatId, "youtube-music", url, null)) return;
-        tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(song, userId, chatId, lang));
+        String format = settings != null ? settings.audioFormat(userId) : "mp3";
+        if (downloads.sendCached(DownloadService.songKey(song.videoId, format), userId, chatId, "youtube-music", url, null)) return;
+        tasks.heavy("song", chatId, lang, () -> downloads.downloadSong(song, userId, chatId, lang, format));
+    }
+
+    /** A track by its YouTube id (the "Listen in the bot" button of inline mode). */
+    public void sendSong(String videoId, long userId, long chatId, String lang) {
+        if (videoId == null || !videoId.matches("[\\w-]{6,20}")) {
+            tg.send(chatId, Messages.get(lang, "youtube_choice_error"));
+            return;
+        }
+        queueSong(new YouTubeSong("", videoId, "", null, null), userId, chatId, lang);
     }
 
     private static String pageTitle(List<YouTubeSong> found, int page, String lang) {

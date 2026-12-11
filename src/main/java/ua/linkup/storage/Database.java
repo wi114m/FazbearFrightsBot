@@ -19,7 +19,7 @@ public class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Bump and add a step in {@link #migrate()} when the schema changes. */
-    private static final int SCHEMA_VERSION = 4;
+    private static final int SCHEMA_VERSION = 5;
 
     private final Connection connection;
 
@@ -112,6 +112,16 @@ public class Database implements AutoCloseable {
                                 text        TEXT NOT NULL,
                                 created_at  INTEGER NOT NULL,
                                 attempts    INTEGER NOT NULL DEFAULT 0
+                            )""");
+                }
+                if (version < 5) {
+                    // /settings; NULL = default (language of the Telegram app, 720p, mp3)
+                    st.execute("""
+                            CREATE TABLE IF NOT EXISTS user_settings (
+                                user_id      INTEGER PRIMARY KEY,
+                                lang         TEXT,
+                                quality      INTEGER,
+                                audio_format TEXT
                             )""");
                 }
                 if (version < SCHEMA_VERSION) {

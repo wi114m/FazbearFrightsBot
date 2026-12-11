@@ -18,13 +18,23 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Messages {
 
     public static final String DEFAULT_LANG = "en";
-    private static final List<String> SUPPORTED = List.of("en", "uk", "de", "es");
+    public static final List<String> SUPPORTED = List.of("en", "uk", "de", "es");
+    /** Language a user picked in /settings (null = follow the Telegram app). */
+    private static volatile java.util.function.LongFunction<String> chosen = id -> null;
     private static final Map<String, Properties> bundles = new ConcurrentHashMap<>();
 
     private Messages() {}
 
     /** Language for a Telegram user: their client language if supported, otherwise English. */
+    public static void useChosenLanguage(java.util.function.LongFunction<String> lookup) {
+        chosen = lookup;
+    }
+
     public static String langOf(User user) {
+        if (user != null && user.getId() != null) {
+            String picked = chosen.apply(user.getId());
+            if (picked != null && SUPPORTED.contains(picked)) return picked;
+        }
         if (user == null || user.getLanguageCode() == null) return DEFAULT_LANG;
         String code = user.getLanguageCode().toLowerCase();
         for (String lang : SUPPORTED) {

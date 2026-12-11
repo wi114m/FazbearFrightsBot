@@ -36,6 +36,8 @@ import ua.linkup.power.PowerReader;
 import ua.linkup.power.PowerStats;
 import ua.linkup.power.SafeShutdown;
 import ua.linkup.storage.OutboxDao;
+import ua.linkup.storage.SettingsDao;
+import ua.linkup.download.InlineSearch;
 import ua.linkup.storage.Database;
 import ua.linkup.storage.DownloadDao;
 import ua.linkup.storage.FileCacheDao;
@@ -79,6 +81,9 @@ public class LinkUpBot extends TelegramLongPollingBot {
     private final ImageGenerator imageGenerator = new ImageGenerator(tg, tasks, cleaner.dir());
     private final MafiaGame mafia = new MafiaGame(tg, subscription, scheduler);
     private final AdminCommands admin;
+    private final UserSettings settings;
+    private final SettingsMenu settingsMenu;
+    private final InlineSearch inline;
     private final YtDlpUpdater ytDlp = new YtDlpUpdater(tasks);
 
     public LinkUpBot(Database db) {
@@ -86,8 +91,12 @@ public class LinkUpBot extends TelegramLongPollingBot {
         this.db = db;
         this.users = new UserDao(db);
         this.downloads = new DownloadService(tg, cleaner.dir(), new DownloadDao(db), new FileCacheDao(db));
-        this.music = new MusicHandler(tg, downloads, tasks);
-        this.links = new LinkHandler(tg, tasks, downloads, providers);
+        // /settings: the chosen language applies to every module through Messages.langOf
+        this.settings = new UserSettings(new SettingsDao(db));
+        Messages.useChosenLanguage(settings::lang);
+        this.settingsMenu = new SettingsMenu(tg, settings);
+        this.music = new MusicHandler(tg, downloads, tasks, settings);
+        this.links = new LinkHandler(tg, tasks, downloads, providers, settings);
         this.converter = new Converter(tg, tasks, cleaner.dir(), new FileCacheDao(db));
 
         // Світло: стан живлення і "пульс"; до старту polling, щоб старі повідомлення вже знали про відключення
@@ -103,6 +112,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
         power.addListener(new SafeShutdown(power));
         power.start(scheduler);
         outbox.start(scheduler);
+        this.inline = new InlineSearch(tg, tasks, new FileCacheDao(db), settings, power::onBattery);
 
         // Адмінка і щоденне оновлення yt-dlp
         DownloadDao downloadDao = new DownloadDao(db);
@@ -140,8 +150,11 @@ public class LinkUpBot extends TelegramLongPollingBot {
             threadId = update.getMessage().getMessageThreadId();
         } else if (update.hasCallbackQuery()) {
             user = update.getCallbackQuery().getFrom();
-            chatId = update.getCallbackQuery().getMessage().getChatId();
-            threadId = update.getCallbackQuery().getMessage().getMessageThreadId();
+            Message source = update.getCallbackQuery().getMessage(); // null for buttons under inline messages
+            chatId = source != null ? source.getChatId() : user.getId();
+            threadId = source != null ? source.getMessageThreadId() : null;
+        } else if (update.hasInlineQuery()) {
+            user = update.getInlineQuery().getFrom();
         }
 
         if (user != null && !Boolean.TRUE.equals(user.getIsBot())) {
@@ -151,8 +164,18 @@ public class LinkUpBot extends TelegramLongPollingBot {
         // Забанені: мовчки ігноруємо
         if (user != null && !Config.isAdmin(user.getId()) && users.isBanned(user.getId())) return;
 
+        // Inline-режим (@bot пісня в будь-якому чаті): без перевірки підписки, бо відповісти там нікуди
+        if (update.hasInlineQuery()) {
+            inline.answer(update.getInlineQuery());
+            return;
+        }
+
         // Немає світла або повідомлення застаріло (бот був недоступний): пояснюємо і не обробляємо
         if (powerGate.intercept(update)) return;
+        if (update.hasCallbackQuery() && update.getCallbackQuery().getMessage() == null) {
+            tg.answerCallback(update.getCallbackQuery().getId(), null); // a button the bot no longer has
+            return;
+        }
 
         boolean isCheckButton = update.hasCallbackQuery()
                 && SubscriptionService.CHECK_CALLBACK.equals(update.getCallbackQuery().getData());
@@ -190,7 +213,11 @@ public class LinkUpBot extends TelegramLongPollingBot {
 
         // 1. Базові команди
         if (text.startsWith("/start")) {
-            handleStart(text, chatId, lang);
+            handleStart(text, userId, chatId, lang);
+            return;
+        }
+        if (text.equals("/settings") || text.startsWith("/settings@")) {
+            settingsMenu.show(chatId, userId, lang);
             return;
         }
         if (text.equals("/power") || text.startsWith("/power@")) {
@@ -221,8 +248,13 @@ public class LinkUpBot extends TelegramLongPollingBot {
         }
     }
 
-    private void handleStart(String text, long chatId, String lang) {
+    private void handleStart(String text, long userId, long chatId, String lang) {
         String[] parts = text.split("\\s+");
+        if (parts.length > 1 && parts[1].startsWith(InlineSearch.SONG_PAYLOAD)) {
+            // "Слухати в боті" з inline-режиму
+            music.sendSong(parts[1].substring(InlineSearch.SONG_PAYLOAD.length()), userId, chatId, lang);
+            return;
+        }
         if (parts.length > 1 && parts[1].equals(AdminCommands.ARCHIVE_PAYLOAD)) {
             File zipFile = new File(cleaner.dir(), "Transator.zip");
             if (zipFile.exists()) {
@@ -255,6 +287,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
             }
             return;
         }
+        if (settingsMenu.handleCallback(callback)) return;
         if (photos.handleCallback(callback, lang)) return;
         if (music.handleCallback(callback, lang)) return;
         if (links.handleCallback(callback, lang)) return;
@@ -298,6 +331,7 @@ public class LinkUpBot extends TelegramLongPollingBot {
     public void registerCommands() {
         List<BotCommand> defaultCommands = new ArrayList<>();
         defaultCommands.add(new BotCommand("/start", "Start the bot"));
+        defaultCommands.add(new BotCommand("/settings", "Settings: language, quality, audio"));
         defaultCommands.add(new BotCommand("/power", "Є світло? Статистика відключень"));
         if (Config.FEATURE_IMAGINE) defaultCommands.add(new BotCommand("/imagine", "Start generate img"));
         try {
