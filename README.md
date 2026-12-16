@@ -7,6 +7,15 @@ Telegram-бот для завантаження відео та музики з 
 
 *English version below.*
 
+<p>
+  <img src="docs/screenshots/video.png" alt="Video with quality, audio and GIF buttons" width="300">
+  <img src="docs/screenshots/music.png" alt="Music search" width="300">
+</p>
+<p>
+  <img src="docs/screenshots/settings.png" alt="/settings" width="300">
+  <img src="docs/screenshots/start.png" alt="/start" width="300">
+</p>
+
 ## Можливості
 
 - **Відео за посиланням:** TikTok, Instagram, X/Twitter, Reddit, Pinterest, YouTube Shorts, Twitch-кліпи, Facebook.
@@ -94,8 +103,11 @@ sudo journalctl -u linkup-bot -f      # живий лог
   перезавантаження). Щоб цього не робити, запускай з `--keep-lid`.
 - Сервіс перезапускається завжди (`Restart=always`) і стартує після появи мережі. Якщо Telegram відхилить
   токен, сервіс зупиниться, а не крутитиметься даремно: виправ `BOT_TOKEN` і запусти знову.
-- Якщо батарея сяде до нуля, ноутбук вимкнеться. Щоб він сам вмикався, коли світло з'явиться, пошукай у BIOS
-  опцію на кшталт «Power on AC attach». На багатьох ноутбуках Acer її немає, тоді вмикати доведеться кнопкою.
+- Вимкнений ноутбук сам не ввімкнеться, тому без світла бот не вимикає сервер, а присипляє його (suspend to RAM)
+  з будильником: через `POWER_SLEEP_AFTER_MINUTES` хвилин без світла й інтернету сервер засинає, прокидається кожні
+  `POWER_WAKE_MINUTES` хвилин і, коли світло повернулося, просто працює далі. Якщо інтернет без світла є
+  (роутер на ДБЖ), бот відповідає, поки батарея не сяде до `POWER_SLEEP_BATTERY_PERCENT`. Це робить
+  `linkup-sleep.service` (rtcwake); перевірити: `sudo systemctl start linkup-sleep`.
 - Бот рахує батарею з `/sys/class/power_supply`. Для перевірки можна вказати `POWER_OVERRIDE=battery` або `mains`.
 
 ### Великі файли (необов'язково)
@@ -124,6 +136,15 @@ java -jar target/linkup-bot.jar
 
 A Telegram bot that downloads videos and music from popular sites, with converters, stickers and a Mafia game.
 It runs on a home server and tells users honestly when the power is out.
+
+<p>
+  <img src="docs/screenshots/video.png" alt="Video with quality, audio and GIF buttons" width="300">
+  <img src="docs/screenshots/music.png" alt="Music search" width="300">
+</p>
+<p>
+  <img src="docs/screenshots/settings.png" alt="/settings" width="300">
+  <img src="docs/screenshots/start.png" alt="/start" width="300">
+</p>
 
 ## Features
 
