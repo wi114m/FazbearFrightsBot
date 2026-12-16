@@ -19,7 +19,7 @@ public class Database implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(Database.class);
 
     /** Bump and add a step in {@link #migrate()} when the schema changes. */
-    private static final int SCHEMA_VERSION = 5;
+    private static final int SCHEMA_VERSION = 6;
 
     private final Connection connection;
 
@@ -123,6 +123,10 @@ public class Database implements AutoCloseable {
                                 quality      INTEGER,
                                 audio_format TEXT
                             )""");
+                }
+                if (version < 6) {
+                    // A newer queued message with the same topic replaces the older one (battery level)
+                    st.execute("ALTER TABLE outbox ADD COLUMN topic TEXT");
                 }
                 if (version < SCHEMA_VERSION) {
                     st.execute("PRAGMA user_version = " + SCHEMA_VERSION);

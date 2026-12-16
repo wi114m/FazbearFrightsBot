@@ -12,6 +12,7 @@ import java.util.Collection;
 public class PowerAlerts implements PowerListener {
 
     private static final String LANG = "uk";
+    static final String BATTERY = "battery";
 
     private final Outbox outbox;
     private final Collection<Long> admins;
@@ -40,8 +41,10 @@ public class PowerAlerts implements PowerListener {
 
     @Override
     public void batteryLow(int percent, long outageMillis) {
+        // Only the latest level waits for the internet: 50 %, 25 %, 15 % would arrive as three messages
         tell("🪫 Батарея " + percent + "%, світла немає вже " + PowerTexts.duration(LANG, outageMillis) + "."
-                + (Config.POWER_SHUTDOWN_PERCENT > 0 ? " На " + Config.POWER_SHUTDOWN_PERCENT + "% сервер вимкнеться сам." : ""));
+                + (!PowerSaver.enabled() && Config.POWER_SHUTDOWN_PERCENT > 0
+                        ? " На " + Config.POWER_SHUTDOWN_PERCENT + "% сервер вимкнеться сам." : ""), BATTERY);
     }
 
     @Override
@@ -58,7 +61,11 @@ public class PowerAlerts implements PowerListener {
     }
 
     private void tell(String text) {
-        for (long admin : admins) outbox.post(admin, text);
+        tell(text, null);
+    }
+
+    private void tell(String text, String topic) {
+        for (long admin : admins) outbox.post(admin, text, topic);
     }
 
     private static String percent(Integer p) {

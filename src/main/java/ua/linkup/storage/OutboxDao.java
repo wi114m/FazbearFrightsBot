@@ -20,13 +20,29 @@ public class OutboxDao {
     public OutboxDao(Database db) { this.db = db; }
 
     public void add(long chatId, String text, long createdAt) {
+        add(chatId, text, createdAt, null);
+    }
+
+    /** topic: a still-queued message to the same chat with the same topic is replaced by this one. */
+    public void add(long chatId, String text, long createdAt, String topic) {
         synchronized (db.lock()) {
-            try (PreparedStatement ps = db.connection().prepareStatement(
-                    "INSERT INTO outbox (chat_id, text, created_at) VALUES (?, ?, ?)")) {
-                ps.setLong(1, chatId);
-                ps.setString(2, text);
-                ps.setLong(3, createdAt);
-                ps.executeUpdate();
+            try {
+                if (topic != null) {
+                    try (PreparedStatement del = db.connection().prepareStatement(
+                            "DELETE FROM outbox WHERE chat_id = ? AND topic = ?")) {
+                        del.setLong(1, chatId);
+                        del.setString(2, topic);
+                        del.executeUpdate();
+                    }
+                }
+                try (PreparedStatement ps = db.connection().prepareStatement(
+                        "INSERT INTO outbox (chat_id, text, created_at, topic) VALUES (?, ?, ?, ?)")) {
+                    ps.setLong(1, chatId);
+                    ps.setString(2, text);
+                    ps.setLong(3, createdAt);
+                    ps.setString(4, topic);
+                    ps.executeUpdate();
+                }
             } catch (SQLException e) {
                 log.warn("Queueing a message failed: {}", e.getMessage());
             }

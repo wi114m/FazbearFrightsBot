@@ -133,21 +133,48 @@ class PowerAlertsTest {
     }
 
     @Test
-    void alertsWaitForTheInternetAndKeepTheirOrderAndTime() {
+    void anOutageWithoutInternetArrivesAsOneMessageWithTheLatestBatteryLevel() {
         online.set(false);
         Outbox outbox = outbox();
-        PowerAlerts alerts = new PowerAlerts(outbox, Set.of(42L), now::get);
+        PowerAlerts alerts = new PowerAlerts(outbox, Set.of(42L, 43L), now::get);
         alerts.powerLost(80);
         now.addAndGet(60 * MIN);
-        alerts.batteryLow(25, 60 * MIN);
+        alerts.batteryLow(50, 60 * MIN);
+        now.addAndGet(60 * MIN);
+        alerts.batteryLow(25, 120 * MIN);
+        now.addAndGet(30 * MIN);
+        alerts.batteryLow(15, 150 * MIN);
+        now.addAndGet(10 * MIN);
+        alerts.powerBack(160 * MIN, 14);
         assertTrue(delivered.isEmpty());
-        assertEquals(2, outboxDao.count());
+        assertEquals(6, outboxDao.count(), "3 events per admin: the battery levels replaced each other");
 
         online.set(true);
-        assertEquals(2, outbox.flush());
+        now.addAndGet(5 * MIN);
+        assertEquals(6, outbox.flush());
         assertEquals(0, outboxDao.count());
-        assertTrue(delivered.get(0).startsWith("42: 🕓 ") && delivered.get(0).contains("Світло зникло"), delivered.get(0));
-        assertTrue(delivered.get(1).startsWith("42: 🪫 Батарея 25%"), delivered.get(1));
+        assertEquals(2, delivered.size(), "one message per admin");
+        String digest = delivered.get(0);
+        assertTrue(digest.startsWith("42: 🕓 Поки не було інтернету:"), digest);
+        assertTrue(digest.indexOf("Світло зникло") < digest.indexOf("Батарея 15%")
+                && digest.indexOf("Батарея 15%") < digest.indexOf("Світло є"), digest);
+        assertFalse(digest.contains("Батарея 50%") || digest.contains("Батарея 25%"), digest);
+        assertEquals(5, digest.split("\n").length, "header, blank line, 3 events: " + digest);
+    }
+
+    @Test
+    void freshMessagesStaySeparateAndALoneLateOneSaysWhen() {
+        Outbox outbox = outbox();
+        outbox.post(1, "a");
+        outbox.post(1, "b");
+        assertEquals(List.of("1: a", "1: b"), delivered);
+
+        online.set(false);
+        outbox.post(1, "c");
+        now.addAndGet(30 * MIN);
+        online.set(true);
+        outbox.flush();
+        assertTrue(delivered.get(2).startsWith("1: 🕓 ") && delivered.get(2).endsWith("(не було інтернету)\nc"), delivered.get(2));
     }
 
     @Test
