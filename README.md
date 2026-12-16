@@ -76,7 +76,7 @@ sudo journalctl -u linkup-bot -f      # живий лог
 
 Опції скрипта: `--jar ФАЙЛ`, `--no-rembg`, `--no-deno`, `--keep-lid` (див. `install.sh --help`).
 
-**Оновлення:** `git pull`, `./mvnw package` і ще раз `sudo ./install.sh`. Налаштування і база
+**Оновлення:** `git pull`, `./mvnw package` і ще раз `sudo ./server/install.sh`. Налаштування і база
 лишаються, попередній jar зберігається як `linkup-bot.jar.prev`.
 
 ### Де що лежить
