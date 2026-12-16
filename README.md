@@ -1,6 +1,6 @@
-# MediaDownloaderBot
+# FazbearFrightsBot
 
-[![build](https://github.com/FFrusio/MediaDownloaderBot/actions/workflows/build.yml/badge.svg)](https://github.com/FFrusio/MediaDownloaderBot/actions/workflows/build.yml)
+[![build](https://github.com/wi114m/FazbearFrightsBot/actions/workflows/build.yml/badge.svg)](https://github.com/wi114m/FazbearFrightsBot/actions/workflows/build.yml)
 
 Telegram-бот для завантаження відео та музики з популярних сайтів, з конвертерами, стікерами і грою «Мафія».
 Працює на домашньому сервері й чесно каже користувачам, коли зникло світло.
@@ -57,7 +57,7 @@ Telegram-бот для завантаження відео та музики з 
 **З релізу** (нічого не треба збирати):
 
 ```bash
-curl -LO https://github.com/FFrusio/MediaDownloaderBot/releases/latest/download/linkup-bot-vX.Y.Z.tar.gz
+curl -LO https://github.com/wi114m/FazbearFrightsBot/releases/latest/download/linkup-bot-vX.Y.Z.tar.gz
 tar xzf linkup-bot-vX.Y.Z.tar.gz
 sudo ./linkup-bot-vX.Y.Z/install.sh
 ```
@@ -65,7 +65,7 @@ sudo ./linkup-bot-vX.Y.Z/install.sh
 **З коду:**
 
 ```bash
-git clone https://github.com/FFrusio/MediaDownloaderBot.git && cd MediaDownloaderBot
+git clone https://github.com/wi114m/FazbearFrightsBot.git && cd FazbearFrightsBot
 sudo apt install -y openjdk-21-jdk-headless
 ./mvnw package
 sudo ./server/install.sh
@@ -132,7 +132,7 @@ java -jar target/linkup-bot.jar
 
 ---
 
-# MediaDownloaderBot (English)
+# FazbearFrightsBot (English)
 
 A Telegram bot that downloads videos and music from popular sites, with converters, stickers and a Mafia game.
 It runs on a home server and tells users honestly when the power is out.

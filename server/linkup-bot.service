@@ -5,7 +5,7 @@
 
 [Unit]
 Description=LinkUp Telegram media bot
-Documentation=https://github.com/FFrusio/MediaDownloaderBot
+Documentation=https://github.com/wi114m/FazbearFrightsBot
 # Start once the network is configured; the bot itself retries until Telegram is reachable
 Wants=network-online.target
 After=network-online.target
