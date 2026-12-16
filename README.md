@@ -5,6 +5,11 @@
 Telegram-бот для завантаження відео та музики з популярних сайтів, з конвертерами, стікерами і грою «Мафія».
 Працює на домашньому сервері й чесно каже користувачам, коли зникло світло.
 
+**Спробувати:** [@FazbearFrightsBot](https://t.me/FazbearFrightsBot). Бот живе на домашньому ноутбуці, тож під час
+довгих відключень світла він може бути офлайн (див. [нижче](#ноутбук-як-сервер-і-відключення-світла)).
+
+Бот — частина екосистеми LinkUp, тому пакет у коді зветься `ua.linkup`, а сервіс і користувач на сервері — `linkup`.
+
 *English version below.*
 
 <p>
@@ -136,6 +141,11 @@ java -jar target/linkup-bot.jar
 
 A Telegram bot that downloads videos and music from popular sites, with converters, stickers and a Mafia game.
 It runs on a home server and tells users honestly when the power is out.
+
+**Try it:** [@FazbearFrightsBot](https://t.me/FazbearFrightsBot). It runs on a laptop at home, so during long power
+cuts it may be offline for a while.
+
+The bot is part of the LinkUp ecosystem, hence the `ua.linkup` package and the `linkup` service and user on the server.
 
 <p>
   <img src="docs/screenshots/video.png" alt="Video with quality, audio and GIF buttons" width="300">

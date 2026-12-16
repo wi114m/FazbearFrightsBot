@@ -41,7 +41,7 @@ public final class Config {
     /** gallery-dl: photo posts and galleries (TikTok photos, X pictures, Reddit, Pinterest) that yt-dlp cannot get. */
     public static final String GALLERY_DL_PATH = get("GALLERY_DL_PATH", "gallery-dl");
     public static final String PYTHON_PATH = get("PYTHON_PATH", isWindows() ? "python" : "python3");
-    public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "gen.py");
+    public static final String GEN_SCRIPT_PATH = get("GEN_SCRIPT_PATH", "scripts/gen.py");
     public static final String REALESRGAN_PATH = get("REALESRGAN_PATH", "");
     public static final String DOWNLOADS_DIR = get("DOWNLOADS_DIR", "downloads");
     /** Bot API endpoint; point it at a Local Bot API Server (2 GB uploads) when one runs. */
