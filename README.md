@@ -59,16 +59,6 @@ Telegram-бот для завантаження відео та музики з 
 Скрипт ставить Java 21, ffmpeg, yt-dlp, deno (потрібен yt-dlp для YouTube) і rembg у venv,
 створює користувача `linkup` і systemd-сервіс, який сам піднімається після перезавантаження.
 
-**З релізу** (нічого не треба збирати):
-
-```bash
-curl -LO https://github.com/wi114m/FazbearFrightsBot/releases/latest/download/linkup-bot-vX.Y.Z.tar.gz
-tar xzf linkup-bot-vX.Y.Z.tar.gz
-sudo ./linkup-bot-vX.Y.Z/install.sh
-```
-
-**З коду:**
-
 ```bash
 git clone https://github.com/wi114m/FazbearFrightsBot.git && cd FazbearFrightsBot
 sudo apt install -y openjdk-21-jdk-headless
@@ -86,7 +76,7 @@ sudo journalctl -u linkup-bot -f      # живий лог
 
 Опції скрипта: `--jar ФАЙЛ`, `--no-rembg`, `--no-deno`, `--keep-lid` (див. `install.sh --help`).
 
-**Оновлення:** новий jar (зібраний або з релізу) і ще раз `sudo ./install.sh`. Налаштування і база
+**Оновлення:** `git pull`, `./mvnw package` і ще раз `sudo ./install.sh`. Налаштування і база
 лишаються, попередній jar зберігається як `linkup-bot.jar.prev`.
 
 ### Де що лежить
@@ -181,9 +171,8 @@ Ubuntu 22.04 or 24.04 (x86_64 or arm64) with `sudo`. The script installs Java 21
 creates the `linkup` user and a systemd service that starts on boot and restarts on failure.
 
 ```bash
-# from a release
-tar xzf linkup-bot-vX.Y.Z.tar.gz && sudo ./linkup-bot-vX.Y.Z/install.sh
-# or from source
+git clone https://github.com/wi114m/FazbearFrightsBot.git && cd FazbearFrightsBot
+sudo apt install -y openjdk-21-jdk-headless
 ./mvnw package && sudo ./server/install.sh
 
 sudo nano /etc/linkup/linkup.env      # BOT_TOKEN, BOT_USERNAME, ADMIN_IDS
